@@ -1,0 +1,165 @@
+import AppKit
+import SwiftTerm
+
+@main struct EmbeddedChecks {
+    @MainActor static func main() throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        app.finishLaunching()
+        let token = UUID().uuidString
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tests-"+token)
+        let engine = Engine(socket:"ts-test-"+token,config:FileManager.default.currentDirectoryPath+"/Resources/tmux.conf")
+        func command(_ args:String...) -> String {
+            let task = Process(), out = Pipe()
+            task.executableURL = URL(fileURLWithPath:"/usr/bin/env")
+            task.arguments = ["tmux","-L",engine.socket]+args
+            task.standardOutput = out
+            try! task.run()
+            let result=out.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            return String(decoding:result,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)
+        }
+        defer {
+            _ = command("kill-server")
+            try? FileManager.default.removeItem(at:directory)
+        }
+        let store = Store(folder:directory)
+        let a = Space(name:"Development",path:directory.path)
+        let b = Space(name:"Sandbox",path:directory.path)
+        try store.save(Library(items:[a,b],selected:a.id))
+        let ui = App(engine:engine,store:store)
+        ui.launch()
+        let win = ui.sidebar.window!
+        let term = ui.sidebar.terminal
+        func wait(_ seconds:Double = 0.18) {
+            let end = Date(timeIntervalSinceNow:seconds)
+            while Date() < end {
+                if let e = app.nextEvent(matching:.any,until:end,inMode:.default,dequeue:true) { app.sendEvent(e) }
+                app.updateWindows()
+            }
+        }
+        func check(_ condition:@autoclosure () throws -> Bool,_ name:String) throws {
+            let until = Date(timeIntervalSinceNow:3)
+            while Date() < until {
+                if (try? condition()) == true { print("PASS",name); return }
+                wait(0.06)
+            }
+            throw NSError(domain:name,code:1)
+        }
+        func picture(_ tag:String) throws {
+            wait(0.75)
+            print("App window visible",win.occlusionState.contains(.visible),win.isVisible)
+            let lines = term.visibleRowsText(0..<term.terminalDimensions.rows)
+            precondition(lines.contains(where:{$0.contains("│")}))
+            let v=win.contentView!
+            let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:Int(v.bounds.width*2),pixelsHigh:Int(v.bounds.height*2),bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
+            rep.size = v.bounds.size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current=NSGraphicsContext(bitmapImageRep:rep)!
+            Console.paper.setFill()
+            NSRect(origin:.zero,size:v.bounds.size).fill()
+            v.displayIgnoringOpacity(v.bounds,in:NSGraphicsContext.current!)
+            // SwiftTerm leaves empty cells transparent over its backing layer.
+            let backing = term.convert(term.bounds,to:v)
+            term.nativeBackgroundColor.setFill()
+            backing.fill(using:.destinationOver)
+            NSGraphicsContext.restoreGraphicsState()
+            try rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:".build/\(tag).png"))
+        }
+        defer { ui.shutdown(); win.orderOut(nil) }
+        try check(engine.clientSession(pid:term.process.shellPid) == a.id,"Embedded PTY attached")
+        wait(0.6)
+        let pid=command("display-message","-p","#{pane_pid}")
+        term.send(txt:"printf 'UTF-8 🚀 %d\\n' 2468\r")
+        try check(term.visibleRowsText(0..<term.terminalDimensions.rows).joined().contains("UTF-8 🚀 2468"),"UTF-8 shell round trip")
+        let w = term.frame.width
+        ui.handle("toggle")
+        wait(0.35)
+        try check(term.frame.width > w && win.firstResponder === term,"Sidebar collapse and focus")
+        ui.handle("toggle")
+        wait(0.35)
+        try check(abs(term.frame.width-w)<2,"Sidebar expansion")
+        func key(_ code:UInt16,_ flags:NSEvent.ModifierFlags,_ characters:String) -> Bool {
+            let event=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:win.windowNumber,context:nil,characters:characters,charactersIgnoringModifiers:characters,isARepeat:false,keyCode:code)!
+            return win.performKeyEquivalent(with:event)
+        }
+        try check(key(2,[.command],"d"),"Command D")
+        try check(key(2,[.command,.shift],"D"),"Command Shift D")
+        try check(engine.sessions()[a.id]?.count == 3,"Nested splits")
+        wait(0.65)
+        for (j, p) in command("list-panes","-F","#{pane_id}").components(separatedBy:"\n").enumerated() {
+            let demo=["printf 'UTF-8 🚀 %d\\n' 2468","uname -m","tmux -V"][j]
+            _ = command("send-keys","-t",p,"-l","PS1='%F{cyan}local%f %F{green}❯%f '; clear")
+            _ = command("send-keys","-t",p,"Enter")
+            _ = command("send-keys","-t",p,"-l",demo)
+            _ = command("send-keys","-t",p,"Enter")
+        }
+        try check(term.visibleRowsText(0..<term.terminalDimensions.rows).joined().contains("├"),"SwiftTerm renders a split junction")
+        try picture("embedded")
+        let layout = try engine.snapshot(a.id)
+        func mouse(_ type:NSEvent.EventType, x:CGFloat, y:CGFloat, clicks:Int=1) {
+            let pt=term.convert(NSPoint(x:x,y:y),to:nil)
+            let event=NSEvent.mouseEvent(with:type,location:pt,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                windowNumber:win.windowNumber,context:nil,eventNumber:0,clickCount:clicks,pressure:1)!
+            switch type {
+            case .leftMouseDown: term.mouseDown(with:event)
+            case .leftMouseUp: term.mouseUp(with:event)
+            default: term.mouseDragged(with:event)
+            }
+            wait(0.02)
+        }
+        let x0=CGFloat(Int(command("list-panes","-F","#{pane_width}").components(separatedBy:"\n")[0])!)
+        let cw = term.frame.width / CGFloat(term.terminalDimensions.cols)
+        let edge = (x0+0.3)*cw
+        mouse(.leftMouseDown,x:edge,y:90)
+        mouse(.leftMouseDragged,x:edge+cw*12,y:90)
+        mouse(.leftMouseUp,x:edge+cw*12,y:90)
+        try check(try engine.snapshot(a.id) != layout,"Mouse divider drag")
+        for zoom in [true,false] {
+            wait(0.65)
+            for click in 1...2 {
+                mouse(.leftMouseDown,x:70,y:120,clicks:click)
+                mouse(.leftMouseUp,x:70,y:120,clicks:click)
+            }
+            try check(engine.sessions()[a.id]?.zoomed == zoom,"Double click zoom = \(zoom)")
+        }
+        let panes=command("list-panes","-F","#{pane_height}").components(separatedBy:"\n")
+        let ch=term.frame.height/CGFloat(term.terminalDimensions.rows)
+        let splitY=term.frame.height-(CGFloat(Int(panes[1])!)+0.3)*ch
+        let right=term.frame.width-65
+        mouse(.leftMouseDown,x:right,y:splitY)
+        mouse(.leftMouseDragged,x:right,y:splitY+ch*4)
+        mouse(.leftMouseUp,x:right,y:splitY+ch*4)
+        try check(command("list-panes","-F","#{pane_height}").components(separatedBy:"\n")[1] != panes[1],"Horizontal divider drag")
+        try picture("resized")
+        ui.handle("save")
+        ui.handle("open",b.id)
+        try check(engine.clientSession(pid:term.process.shellPid) == b.id,"Switch workspace")
+        wait(0.5)
+        let started = Date()
+        for _ in 0..<5 { ui.handle("open",a.id); ui.handle("open",b.id) }
+        ui.handle("open",a.id)
+        print("Switch ms",Date().timeIntervalSince(started)*1000/11)
+        try check(command("list-panes","-t",a.id,"-F","#{pane_pid}").contains(pid),"Original shell survived switches")
+        try check(engine.sessions()[a.id]?.ttys.count == 1 && engine.sessions()[b.id]?.ttys.isEmpty == true,"One embedded client")
+        try check(store.load().items[0].snapshot != nil,"Layout saved to disk")
+        ui.handle("open",b.id)
+        wait(0.3)
+        term.send(txt:"exit\r")
+        try check(engine.sessions()[b.id] == nil,"Shell exit")
+        wait(0.5)
+        ui.handle("open",a.id)
+        try check(engine.clientSession(pid:term.process.shellPid) == a.id,"Reattach after shell exit")
+        wait(0.3)
+        let previous = try engine.snapshot(a.id)
+        win.performClose(nil)
+        try check(engine.sessions()[a.id]?.ttys.isEmpty == true,"Closing window detaches PTY")
+        let relaunched = App(engine:engine,store:store)
+        relaunched.launch()
+        defer { relaunched.shutdown(); relaunched.sidebar.window?.orderOut(nil) }
+        try check(engine.clientSession(pid:relaunched.sidebar.terminal.process.shellPid) == a.id,"Reopened same workspace")
+        try check(command("list-panes","-t",a.id,"-F","#{pane_pid}").contains(pid),"Same shell after window close")
+        try check(engine.snapshot(a.id) == previous,"Reopened at same layout")
+        print("Embedded terminal tests complete")
+    }
+}

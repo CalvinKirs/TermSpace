@@ -1,4 +1,5 @@
 import AppKit
+import SwiftTerm
 
 extension NSColor {
     static let mintInk = NSColor(name:nil) { appearance in
@@ -86,7 +87,15 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     private let list = NSStackView()
     private let scroll = NSScrollView()
     private let foot = label("Disconnected",size:11,weight:.medium,color:.secondaryLabelColor)
-    private let hint = label("Workspace",size:12,weight:.semibold)
+    private let hint = label("Workspace",size:14,weight:.semibold)
+    let terminal = Console()
+    let placeholder = NSStackView()
+    let panel = NSView()
+    private var sidebarOffset: NSLayoutConstraint!
+    private let badge = label("Local",size:11,weight:.medium,color:.secondaryLabelColor)
+    private let details = label("",size:11,color:.secondaryLabelColor)
+    var connected:String?
+    var hiddenList = false
     private var tools = [String:NSButton]()
     private var state = Library()
     private var status = [String:String]()
@@ -95,23 +104,40 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     private let padding:CGFloat = 14
 
     init() {
-        let win = NSWindow(contentRect:NSRect(x:0,y:0,width:264,height:642),
+        let win = WorkspaceWindow(contentRect:NSRect(x:0,y:0,width:1180,height:752),
                            styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],
                            backing:.buffered,defer:false)
         super.init(window:win)
-        win.minSize = NSSize(width:238,height:440)
-        win.maxSize = NSSize(width:390,height:9999)
+        win.minSize = NSSize(width:748,height:442)
+        win.appearance = NSAppearance(named:.darkAqua)
         win.title = "TermSpace"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isReleasedWhenClosed = false
-        win.isMovableByWindowBackground = true
-        win.collectionBehavior = [.fullScreenNone]
+        win.isMovableByWindowBackground = false
+        win.collectionBehavior = [.fullScreenPrimary]
         let bg = NSVisualEffectView()
         bg.material = .sidebar
         bg.state = .active
         bg.blendingMode = .withinWindow
-        win.contentView = bg
+        let root = NSView()
+        win.backgroundColor = Console.paper
+        win.contentView = root
+        bg.material = .underWindowBackground
+        for v in [bg,panel] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(v)
+        }
+        sidebarOffset = bg.leadingAnchor.constraint(equalTo:root.leadingAnchor)
+        NSLayoutConstraint.activate([
+            sidebarOffset,bg.widthAnchor.constraint(equalToConstant:226),
+            bg.topAnchor.constraint(equalTo:root.topAnchor),
+            bg.bottomAnchor.constraint(equalTo:root.bottomAnchor),
+            panel.leadingAnchor.constraint(equalTo:bg.trailingAnchor),
+            panel.topAnchor.constraint(equalTo:root.topAnchor),
+            panel.bottomAnchor.constraint(equalTo:root.bottomAnchor),
+            panel.trailingAnchor.constraint(equalTo:root.trailingAnchor)
+        ])
         let body = NSStackView()
         body.orientation = .vertical
         body.alignment = .leading
@@ -160,27 +186,100 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
         let line = NSBox()
         line.boxType = .separator
         append(line)
-        let save = make("save","square.and.arrow.down","Save Current Layout")
-        save.dimensions(24,22)
-        append(row([hint,NSView(),save]))
-        let actions = row([make("right","rectangle.split.2x1","Split Right  ⌘D"),
-                           make("down","rectangle.split.1x2","Split Down  ⇧⌘D"),
-                           make("zoom","arrow.up.left.and.arrow.down.right","Toggle Zoom  ⇧⌘↩")])
-        actions.distribution = .fillEqually
-        for v in actions.arrangedSubviews {
-            v.dimensions(nil,36)
-            v.fill(.labelColor.withAlphaComponent(0.065),radius:9)
-        }
-        append(actions)
-        let dock = make("dock","sidebar.left","Dock Again")
         let options = make("options","gearshape","Settings and Help")
-        [options,dock].forEach { $0.dimensions(22,22) }
-        append(row([foot,NSView(),dock,options]))
+        options.dimensions(24,24)
+        append(row([foot,NSView(),options]))
+        configurePanel()
         win.initialFirstResponder = nil
+        if let screen = win.screen {
+            let safe = screen.visibleFrame.insetBy(dx:15,dy:15)
+            win.setContentSize(NSSize(width:min(1180,safe.width),height:min(752,safe.height)))
+        }
         win.center()
     }
     @available(*, unavailable) required init?(coder:NSCoder) { fatalError() }
 
+    private var headerInset:NSLayoutConstraint!
+    private func configurePanel() {
+        let divider = NSBox()
+        divider.boxType = .separator
+        let sep = NSBox()
+        sep.boxType = .separator
+        let header = row([make("toggle","sidebar.left","Toggle Sidebar  ⌘B"),hint,NSView(),
+                          make("right","rectangle.split.2x1","Split Right  ⌘D"),
+                          make("down","rectangle.split.1x2","Split Down  ⇧⌘D"),
+                          make("zoom","arrow.up.left.and.arrow.down.right","Toggle Zoom  ⇧⌘↩"),
+                          make("save","square.and.arrow.down","Save Layout  ⌘S")],spacing:9)
+        for key in ["toggle","right","down","zoom","save"] {
+            let caption = ["right":"Right","down":"Down"][key]
+            if let caption {
+                let button = tools[key]!
+                button.imagePosition = .imageLeading
+                button.imageHugsTitle = true
+                button.title = " "+caption
+                button.font = .systemFont(ofSize:12,weight:.medium)
+            }
+            tools[key]?.dimensions(caption == nil ? 32 : 68,29)
+            tools[key]?.fill(NSColor.white.withAlphaComponent(0.065),radius:7)
+        }
+        let guide = label("Drag dividers to resize    ·    Double-click to zoom",size:11,color:.secondaryLabelColor)
+        guide.setContentCompressionResistancePriority(.init(240),for:.horizontal)
+        let footer = row([badge,guide,NSView(),details],spacing:16)
+        let reopen = CommandButton("Open Workspace") { [weak self] in self?.onAction("reopen",nil) }
+        reopen.dimensions(148,38)
+        reopen.fill(.mintInk.withAlphaComponent(0.16),radius:9)
+        let emblem = NSImageView(image:NSImage(systemSymbolName:"terminal",accessibilityDescription:nil)!)
+        emblem.symbolConfiguration = .init(pointSize:36,weight:.regular)
+        emblem.contentTintColor = .mintInk
+        placeholder.orientation = .vertical
+        placeholder.spacing = 18
+        [emblem,label("TermSpace",size:22,weight:.semibold),reopen].forEach{placeholder.addArrangedSubview($0)}
+        for v in [header,divider,terminal,sep,footer,placeholder] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            panel.addSubview(v)
+        }
+        headerInset = header.leadingAnchor.constraint(equalTo:panel.leadingAnchor,constant:16)
+        NSLayoutConstraint.activate([
+            headerInset,header.trailingAnchor.constraint(equalTo:panel.trailingAnchor,constant:-14),
+            header.topAnchor.constraint(equalTo:panel.topAnchor),header.heightAnchor.constraint(equalToConstant:50),
+            divider.topAnchor.constraint(equalTo:header.bottomAnchor),
+            divider.leadingAnchor.constraint(equalTo:panel.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo:panel.trailingAnchor),
+            terminal.topAnchor.constraint(equalTo:divider.bottomAnchor,constant:10),
+            terminal.leadingAnchor.constraint(equalTo:panel.leadingAnchor,constant:12),
+            terminal.trailingAnchor.constraint(equalTo:panel.trailingAnchor,constant:-10),
+            terminal.bottomAnchor.constraint(equalTo:sep.topAnchor,constant:-6),
+            sep.leadingAnchor.constraint(equalTo:panel.leadingAnchor),sep.trailingAnchor.constraint(equalTo:panel.trailingAnchor),
+            footer.topAnchor.constraint(equalTo:sep.bottomAnchor),footer.bottomAnchor.constraint(equalTo:panel.bottomAnchor),
+            footer.heightAnchor.constraint(equalToConstant:28),
+            footer.leadingAnchor.constraint(equalTo:panel.leadingAnchor,constant:14),
+            footer.trailingAnchor.constraint(equalTo:panel.trailingAnchor,constant:-14),
+            placeholder.centerXAnchor.constraint(equalTo:panel.centerXAnchor),
+            placeholder.centerYAnchor.constraint(equalTo:panel.centerYAnchor)
+        ])
+        terminal.isHidden = true
+    }
+    func toggle() {
+        hiddenList.toggle()
+        sidebarOffset.constant = hiddenList ? -226 : 0
+        headerInset.constant = hiddenList ? 87 : 16
+        window?.contentView?.layoutSubtreeIfNeeded()
+        focus()
+    }
+    func focus() {
+        guard connected != nil else { return }
+        window?.makeFirstResponder(terminal)
+    }
+    func showSession(_ id:String?) {
+        connected = id
+        terminal.isHidden = id == nil
+        placeholder.isHidden = id != nil
+        window?.contentView?.layoutSubtreeIfNeeded()
+        if id != nil { focus() }
+    }
+    func dimensionsChanged(_ cols:Int,_ rows:Int) {
+        details.stringValue = "\(cols) × \(rows)"
+    }
     private func make(_ key:String,_ symbol:String,_ tip:String) -> NSButton {
         let button = CommandButton("",icon:symbol,tip:tip) { [weak self] in self?.onAction(key,nil) }
         button.image?.isTemplate = true
@@ -190,6 +289,7 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     }
     func controlTextDidChange(_ obj:Notification) { rebuild() }
     func focusSearch() {
+        if hiddenList { toggle() }
         NSApp.activate(ignoringOtherApps:true)
         window?.makeKeyAndOrderFront(nil)
         search.selectText(nil)
@@ -209,10 +309,12 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
         known = sessions != nil
         guard redraw else { return }
         let current = state.items.first { $0.id == state.selected }
-        let info = live[state.selected ?? ""]
+        let info = live[connected ?? ""]
+        badge.stringValue = info.map { $0.zoomed ? "Zoomed" : "\($0.count) \($0.count == 1 ? "pane" : "panes")" } ?? "Disconnected"
+        badge.textColor = info == nil ? .secondaryLabelColor : .mintInk
         hint.stringValue = current?.name ?? "Pane Controls"
-        hint.toolTip = current?.name
-        for op in ["right","down","save","zoom","dock"] {
+        hint.toolTip = current?.path
+        for op in ["right","down","save","zoom"] {
             tools[op]?.isEnabled = !(info?.ttys.isEmpty ?? true)
         }
         tools["zoom"]?.isEnabled = (info?.count ?? 0) > 1 && info?.ttys.isEmpty == false
@@ -268,7 +370,7 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
                 let id = item.id
                 let selected = id == state.selected
                 let info = live[id]
-                let statusText = !known ? "Status unknown" : (info.map { "\($0.count) \($0.count == 1 ? "pane" : "panes") · " + ($0.ttys.isEmpty ? "Background" : "Connected") } ?? "Click to open")
+                let statusText = !known ? "Status unknown" : (info.map { "\($0.count) \($0.count == 1 ? "pane" : "panes") · " + (id == connected ? "Active" : "Background") } ?? "Click to open")
                 let symbol = CommandButton("",icon: "circle.fill",tip:statusText) { [weak self] in self?.onAction("open",id) }
                 symbol.contentTintColor = info != nil ? .mintInk : .tertiaryLabelColor
                 symbol.image = symbol.image?.withSymbolConfiguration(.init(pointSize:8,weight:.medium))

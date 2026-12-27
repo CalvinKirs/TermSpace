@@ -1,7 +1,9 @@
 import AppKit
 
-let application = NSApplication.shared
-application.setActivationPolicy(.regular)
-let delegate = App()
-application.delegate = delegate
-application.run()
+MainActor.assumeIsolated {
+    let application = NSApplication.shared
+    application.setActivationPolicy(.regular)
+    let delegate = App()
+    application.delegate = delegate
+    withExtendedLifetime(delegate) { application.run() }
+}

@@ -1,108 +1,139 @@
 import AppKit
+import SwiftTerm
 
-final class App:NSObject, NSApplicationDelegate {
+@MainActor final class App:NSObject, NSApplicationDelegate, LocalProcessTerminalViewDelegate, NSWindowDelegate {
     let sidebar = Sidebar()
-    let terminal = Terminal()
-    let keys = Keys()
     let popup = Popup()
     let store:Store
     let engine:Engine
-    let testing:Bool
     var data = Library()
     var live:[String:LiveSession]?
-    var pairs = [String:TermTab]()
-    var opening = Set<String>()
-    var verified: (String, TermTab, TimeInterval)?
-    var loaded = false
-    var following = true
-    var busy = false
-    var timer:Timer?
-    var poll = 0
-    var lastFrame = CGRect.zero
+    private var loaded = false
+    private var busy = false
+    private var pending:String?
+    private var queued:String?
+    private var timer:Timer?
+    private var shutdownRequested = false
+    private var term: Console { sidebar.terminal }
+    private var pid:Int32 { term.process.shellPid }
+    private var fixture:Bool { engine.socket != "termspace" }
 
-    override init() {
-        let args = CommandLine.arguments
-        let testID = args.count == 3 && args[1] == "--benchmark" ? UUID(uuidString:args[2]) : nil
-        testing = testID != nil
-        let socket = testID.map { "ts-bench-" + $0.uuidString } ?? "termspace"
-        store = testing ? Store(folder:FileManager.default.temporaryDirectory.appendingPathComponent(socket)) : Store()
-        engine = Engine(socket:socket,config:Bundle.main.path(forResource:"tmux",ofType:"conf") ?? "/dev/null")
+    init(engine:Engine,store:Store) {
+        self.engine = engine
+        self.store = store
         super.init()
     }
 
-    func applicationDidFinishLaunching(_ notification:Notification) {
+    convenience override init() {
+        let args = CommandLine.arguments
+        let token = args.count == 3 && args[1] == "--benchmark" ? UUID(uuidString:args[2]) : nil
+        let socket = token.map { "ts-bench-"+$0.uuidString } ?? "termspace"
+        let store = token == nil ? Store() : Store(folder:FileManager.default.temporaryDirectory.appendingPathComponent(socket))
+        self.init(engine:Engine(socket:socket,config:Bundle.main.path(forResource:"tmux",ofType:"conf")!),store:store)
+    }
+
+    func applicationDidFinishLaunching(_ notification:Notification) { launch() }
+
+    func launch() {
         menus()
         sidebar.onAction = { [weak self] in self?.handle($0,$1) }
-        sidebar.window?.setFrame(frames().0,display:true)
+        if !fixture { _ = sidebar.window?.setFrameAutosaveName("TermSpaceEmbedded") }
+        sidebar.window?.delegate = self
+        term.processDelegate = self
+        term.localCommand = { [weak self] in self?.handle($0) }
+        term.afterInteraction = { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.10) {
+                guard let self, !self.busy, !self.shutdownRequested else { return }
+                self.refresh()
+                self.sync()
+            }
+        }
         sidebar.showWindow(nil)
+        sidebar.window?.contentView?.layoutSubtreeIfNeeded()
         NSApp.activate(ignoringOtherApps:true)
         do {
             data = try store.load()
             loaded = true
         } catch {
-            ask("Could not load workspaces","The original file is unchanged. No new data was written.\n\(store.file.path)\n\(error.localizedDescription)",buttons:["Quit"])
+            ask("Could not load workspaces","The original file is unchanged.\n\(store.file.path)\n\(error.localizedDescription)",buttons:["Quit"])
             NSApp.terminate(nil)
             return
         }
+        do { try engine.configureEmbedded() }
+        catch { report(error) }
         refresh(force:true)
-        if !testing {
-            keys.invoke = { [weak self] op in self?.shortcut(op) ?? false }
-            if data.shortcuts && !keys.start() { sidebar.message("Shortcuts need Accessibility access",error:true) }
-            if let id = data.selected, let info = live?[id], !info.ttys.isEmpty {
-                if case .found(let tab) = Pairing.resolve(info.ttys,tabs:try? terminal.tabs()) { pairs[id] = tab }
+        if let id = data.selected, data.items.contains(where:{$0.id == id}) {
+            handle("open",id)
+        } else if let id = data.items.first?.id {
+            handle("open",id)
+        } else if !fixture {
+            do {
+                let home = Space(name:"Home",path:NSHomeDirectory())
+                try store.update(&data) { $0.items.append(home) }
+                handle("open",home.id)
+            } catch { report(error) }
+        }
+        timer = Timer.scheduledTimer(withTimeInterval:3,repeats:true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.busy, self.pending == nil else { return }
+                self.refresh()
+                self.sync()
             }
         }
-        timer = Timer.scheduledTimer(withTimeInterval:0.45,repeats:true) { [weak self] _ in
-            autoreleasepool { self?.tick() }
-        }
-        timer?.tolerance = 0.1
-        if !testing, CommandLine.arguments.contains("--open-home") {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                let home = NSHomeDirectory()
-                let item = self.data.items.first(where:{$0.path == home && $0.name == "Home"}) ?? Space(name:"Home",path:home)
-                if !self.data.items.contains(where:{$0.id == item.id}) {
-                    self.data.items.append(item)
-                    self.persist()
-                    self.refresh(force:true)
-                }
-                self.handle("open",item.id)
-            }
-        }
+        timer?.tolerance = 0.4
     }
 
-    func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows flag:Bool) -> Bool {
-        sidebar.window?.makeKeyAndOrderFront(nil)
-        return true
-    }
-
-    func applicationWillTerminate(_ notification:Notification) {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ notification:Notification) { shutdown() }
+    func windowWillClose(_ notification:Notification) { shutdown() }
+    func shutdown() {
+        guard !shutdownRequested else { return }
+        shutdownRequested = true
         timer?.invalidate()
-        keys.stop()
         if loaded { sync() }
+        term.processDelegate = nil
+        if term.process.running { term.terminate() }
     }
-
+    func windowDidBecomeKey(_ notification:Notification) {
+        if !(sidebar.window?.firstResponder is NSTextView) { sidebar.focus() }
+    }
+    func sizeChanged(source:LocalProcessTerminalView,newCols:Int,newRows:Int) {
+        sidebar.dimensionsChanged(newCols,newRows)
+    }
+    func setTerminalTitle(source:LocalProcessTerminalView,title:String) {}
+    func hostCurrentDirectoryUpdate(source:TerminalView,directory:String?) {}
+    func processTerminated(source:TerminalView,exitCode:Int32?) {
+        guard !shutdownRequested else { return }
+        pending = nil
+        sidebar.showSession(nil)
+        refresh(force:true)
+        sidebar.message("Disconnected · Click to reopen")
+        if let next = queued { queued = nil; handle("open",next) }
+    }
+    func processFailedToStart(source:TerminalView,error:LocalProcessError) {
+        pending = nil
+        sidebar.showSession(nil)
+        report(error)
+    }
+    func report(_ error:Error) {
+        sidebar.message(error.localizedDescription,error:true)
+        if fixture { print("Fixture error",error) }
+        else { ask("Could not complete the action",error.localizedDescription) }
+    }
     func persist() {
         guard loaded else { return }
         do { try store.save(data) }
-        catch { sidebar.message("Save failed · \(error.localizedDescription)",error:true) }
+        catch { report(error) }
     }
-
     func refresh(force:Bool = false) {
         do {
             live = try engine.sessions()
-            for i in data.items.indices where data.items[i].restoring == true {
-                let item = data.items[i]
-                guard let saved = item.snapshot, let info = live?[item.id], !info.ttys.isEmpty else { continue }
-                do {
-                    try engine.reflow(item.id,from:saved)
-                    try store.update(&data) { $0.items[i].restoring = nil }
-                } catch {
-                    data.items[i].restoring = nil
-                    data.items[i].protected = true
-                    persist()
-                    sidebar.message("Snapshot kept. Save to replace.",error:true)
-                }
+            if pending == nil, term.process.running,
+               let attached = try engine.clientSession(pid:pid), data.selected != attached,
+               data.items.contains(where:{$0.id == attached}) {
+                data.selected = attached
+                sidebar.showSession(attached)
+                persist()
             }
             sidebar.display(data,sessions:live,force:force)
         } catch {
@@ -111,102 +142,35 @@ final class App:NSObject, NSApplicationDelegate {
             sidebar.message(error.localizedDescription,error:true)
         }
     }
-
     func sync() {
-        guard let live else { return }
-        var candidate = data
-        for i in data.items.indices {
-            let item = data.items[i]
-            guard item.canSync, live[item.id] != nil else { continue }
-            if let snap = try? engine.snapshot(item.id), snap != item.snapshot {
-                candidate.items[i].autoSave(snap)
-            }
+        guard let id = sidebar.connected, pending == nil, let i = data.items.firstIndex(where:{$0.id == id}),
+              data.items[i].canSync, live?[id] != nil else { return }
+        do {
+            let snap = try engine.snapshot(id)
+            if data.items[i].snapshot != snap { try store.update(&data) { $0.items[i].autoSave(snap) } }
+        } catch {
+            sidebar.message("Unsaved · " + error.localizedDescription,error:true)
         }
-        if candidate != data {
-            do { try store.update(&data) { $0 = candidate } }
-            catch { sidebar.message("Save failed · " + error.localizedDescription,error:true) }
-        }
-    }
-
-    private func tick() {
-        guard !busy, loaded else { return }
-        poll += 1
-        let inFront = !testing && terminal.active
-        if poll % ((inFront || NSApp.isActive) ? 8 : 28) == 0 {
-            if !data.items.isEmpty || testing { refresh(); sync() }
-        }
-        verified = nil
-        guard inFront, (following || data.shortcuts), let live,
-              live.values.contains(where:{!$0.ttys.isEmpty}), let (tab,rect) = try? terminal.front(),
-              let id = live.first(where:{ $0.value.ttys.contains(tab.tty) })?.key,
-              data.items.contains(where:{ $0.id == id }) else { lastFrame = .zero; return }
-        if pairs[id] != tab || data.selected != id || rect != lastFrame {
-            guard let updated = try? engine.sessions()[id], updated.ttys.contains(tab.tty),
-                  updated.ttys.count == 1 || pairs[id] == tab else { return }
-        }
-        if pairs[id] != tab {
-            guard live[id]?.ttys.count == 1 else { return }
-            pairs[id] = tab
-            lastFrame = .zero
-        }
-        verified = (id,tab,ProcessInfo.processInfo.systemUptime)
-        guard following, sidebar.window?.isVisible == true else { return }
-        if data.selected != id {
-            data.selected = id
-            persist()
-            sidebar.display(data,sessions:live)
-            lastFrame = .zero
-        }
-        guard rect != lastFrame, let win = sidebar.window,
-              let screen = NSScreen.screens.first(where:{ $0.frame.contains(NSPoint(x:rect.midX,y:rect.midY)) }),
-              rect.height < screen.frame.height - 2 else { return }
-        let visible = screen.visibleFrame
-        let height = min(visible.height,max(win.minSize.height,rect.height))
-        let width = win.frame.width
-        var x = rect.minX - width - 6
-        if x < visible.minX { x = rect.maxX + 6 }
-        if x + width > visible.maxX { x = visible.minX + 8 }
-        let y = max(visible.minY,min(rect.maxY - height,visible.maxY - height))
-        win.setFrame(CGRect(x:x,y:y,width:width,height:height),display:true)
-        win.order(.above,relativeTo:tab.window)
-        lastFrame = rect
-    }
-
-    func frames() -> (CGRect,CGRect) {
-        let area = (sidebar.window?.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame.insetBy(dx:14,dy:14)
-        let width = sidebar.window?.frame.width ?? 264
-        let left = CGRect(x:area.minX,y:area.minY,width:width,height:area.height)
-        let right = CGRect(x:left.maxX+6,y:area.minY,width:max(300,area.width-width-6),height:area.height)
-        return (left,right)
-    }
-
-    private func shortcut(_ op:String) -> Bool {
-        guard !busy, terminal.active, let (id,tab,when) = verified,
-              ProcessInfo.processInfo.systemUptime - when < 0.65 else { return false }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.busy, (try? self.terminal.front()?.0) == tab,
-                  let clients = try? self.engine.sessions()[id]?.ttys, clients.contains(tab.tty) else { return }
-            if op == "search" { self.sidebar.focusSearch() } else { self.handle(op,id) }
-        }
-        return true
     }
 
     func handle(_ op:String, _ id:String? = nil) {
-        guard loaded,!busy else { return }
+        guard loaded,!busy,!shutdownRequested else { return }
         busy = true
         defer { busy = false }
         do {
             switch op {
             case "+":
                 guard let item = Editor().show(nil) else { return }
-                data.items.append(item)
+                try store.update(&data) {
+                    $0.items.append(item)
+                    $0.collapsed.remove("g"+item.group)
+                }
                 sidebar.search.stringValue = ""
-                data.collapsed.remove("g"+item.group)
-                persist()
                 refresh(force:true)
                 try connect(item.id)
-            case "open":
-                if let id { try connect(id) }
+            case "open","reopen":
+                if let target = id ?? data.selected ?? data.items.first?.id { try connect(target) }
+                else { DispatchQueue.main.async { [weak self] in self?.handle("+") } }
             case "group":
                 if let id {
                     if data.collapsed.remove(id) == nil { data.collapsed.insert(id) }
@@ -216,117 +180,121 @@ final class App:NSObject, NSApplicationDelegate {
             case "options": options()
             case "more": if let id { try more(id) }
             case "search": sidebar.focusSearch()
-            default: if let current = id ?? data.selected { try perform(op,current) }
+            case "toggle": sidebar.toggle()
+            case "smaller","larger","normal":
+                let size = op == "normal" ? 14 : min(30,max(10,term.font.pointSize + (op == "larger" ? 1 : -1)))
+                term.font = NSFont.monospacedSystemFont(ofSize:size,weight:.regular)
+                sidebar.focus()
+            default:
+                guard let current = sidebar.connected, pending == nil,
+                      try engine.clientSession(pid:pid) == current else { return }
+                if op == "save" {
+                    guard let i = data.items.firstIndex(where:{$0.id == current}) else { return }
+                    if data.items[i].protected && ask("Replace saved layout?","This will overwrite your saved layout.",buttons:["Cancel","Replace"]) != 1 { return }
+                    let snap = try engine.snapshot(current)
+                    try store.update(&data) {
+                        $0.items[i].snapshot = snap
+                        $0.items[i].protected = false
+                        $0.items[i].restoring = nil
+                    }
+                    sidebar.message("Layout saved")
+                } else {
+                    try engine.action(current,op)
+                    refresh()
+                    sync()
+                }
+                sidebar.focus()
             }
         } catch {
             refresh()
-            sidebar.message(error.localizedDescription,error:true)
-            if (error as? TermFailure)?.message.contains("Automation") == true {
-                if ask("Terminal Access",error.localizedDescription,buttons:["Open Settings","Cancel"]) == 0 { settings("Automation") }
-            } else { ask("Could not complete the action",error.localizedDescription) }
+            report(error)
         }
     }
 
     private func connect(_ id:String) throws {
-        guard !opening.contains(id),let i = data.items.firstIndex(where:{$0.id == id}) else { return }
+        guard let i = data.items.firstIndex(where:{$0.id == id}) else { return }
+        if let pending {
+            queued = id == pending ? nil : id
+            return
+        }
+        if sidebar.connected == id, try engine.clientSession(pid:pid) == id {
+            sidebar.focus()
+            return
+        }
+        sync()
         let item = data.items[i]
-        var info = try engine.sessions()[id]
-        let (left,right) = frames()
+        let dimensions = term.terminalDimensions
         var warnings = [String]()
-        if info == nil {
+        if try engine.sessions()[id] == nil {
+            let width = max(30,dimensions.cols)
+            let height = max(8,dimensions.rows)
             if item.snapshot != nil {
                 try store.update(&data) {
                     $0.items[i].protected = false
                     $0.items[i].restoring = true
                 }
             }
-            let width = max(40,Int(right.width/8))
-            let height = max(12,Int((right.height-34)/16))
             do {
                 warnings = try engine.create(id,path:item.path,snapshot:item.snapshot,width:width,height:height)
             } catch EngineError.layout {
-                guard ask("The layout needs a larger window","Open a single pane while keeping your saved layout.",buttons:["Open One Pane","Cancel"]) == 0 else { return }
+                guard !fixture, ask("Window too small","Your layout is safe. Open a single pane for now?",buttons:["Open One Pane","Cancel"]) == 0 else { throw EngineError.layout }
                 try store.update(&data) {
                     $0.items[i].protected = true
                     $0.items[i].restoring = nil
                 }
                 warnings = try engine.create(id,path:item.path,snapshot:nil,width:width,height:height)
             }
-            info = try engine.sessions()[id]
         }
-        guard let info else { throw TermFailure.stale }
-        let result = Pairing.resolve(info.ttys,tabs:info.ttys.isEmpty ? [] : try terminal.tabs())
-        var existing:TermTab?
-        switch result {
-        case .unknown: throw TermFailure.stale
-        case .choose(let tabs):
-            guard let chosen = popup.show(tabs.map { ($0.tty,"Window \($0.window) · \($0.tty)") }) else { return }
-            existing = tabs.first(where:{$0.tty == chosen})
-            if existing == nil { return }
-        case .found(let tab): existing = tab
-        case .open: break
-        }
-        lastFrame = .zero
-        if let existing {
-            try terminal.focus(existing)
-            pairs[id] = existing
+        if term.process.running {
+            try engine.switchClient(pid:pid,to:id)
+            attached(id)
         } else {
-            sidebar.window?.setFrame(left,display:true)
-            let tab = try terminal.open(command:engine.attachCommand(id),rect:right)
-            pairs[id] = tab
-            opening.insert(id)
-            waitForClient(id,tab,remaining:40)
+            let spec = try engine.launch(id)
+            pending = id
+            sidebar.terminal.isHidden = false
+            sidebar.placeholder.isHidden = true
+            sidebar.window?.contentView?.layoutSubtreeIfNeeded()
+            term.startProcess(executable:spec.path,args:spec.args,environment:spec.env,currentDirectory:NSHomeDirectory())
+            waitForClient(id,remaining:60)
         }
+        if !warnings.isEmpty && !fixture { ask("Some folders are unavailable","Using the home folder instead.\n"+warnings.joined(separator:"\n")) }
+    }
+
+    private func waitForClient(_ id:String,remaining:Int) {
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.06) { [weak self] in
+            guard let self, self.pending == id, !self.shutdownRequested else { return }
+            if (try? self.engine.clientSession(pid:self.pid)) == id { self.attached(id) }
+            else if remaining > 0 { self.waitForClient(id,remaining:remaining-1) }
+            else {
+                self.pending = nil
+                self.sidebar.showSession(nil)
+                if self.term.process.running { self.term.terminate() }
+                self.sidebar.message("Timed out. Select a workspace to retry.",error:true)
+            }
+        }
+    }
+
+    private func attached(_ id:String) {
+        pending = nil
         data.selected = id
+        if let i = data.items.firstIndex(where:{$0.id == id}), data.items[i].restoring == true,
+           let snap = data.items[i].snapshot {
+            do { try engine.reflow(id,from:snap) }
+            catch { data.items[i].protected = true }
+            data.items[i].restoring = nil
+        }
         persist()
-        refresh()
-        if !warnings.isEmpty { ask("Some folders are unavailable","Using the home folder instead.\n" + warnings.joined(separator:"\n")) }
-    }
-
-    private func waitForClient(_ id:String,_ tab:TermTab,remaining:Int) {
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.25) { [weak self] in
-            guard let self else { return }
-            self.refresh()
-            if self.live?[id]?.ttys.contains(tab.tty) == true {
-                self.opening.remove(id)
-                self.sync()
-            } else if remaining > 0 {
-                self.waitForClient(id,tab,remaining:remaining-1)
-            } else {
-                self.opening.remove(id)
-                self.sidebar.message("Timed out. Check Terminal and retry.",error:true)
-            }
+        sidebar.showSession(id)
+        let grid = term.terminalDimensions
+        sidebar.dimensionsChanged(grid.cols,grid.rows)
+        refresh(force:true)
+        sync()
+        if data.items.first(where:{$0.id == id})?.protected == true {
+            sidebar.message("Snapshot kept · ⌘S to replace")
         }
-    }
-
-    private func perform(_ op:String,_ id:String) throws {
-        guard let i = data.items.firstIndex(where:{$0.id == id}),
-              let info = try engine.sessions()[id], !info.ttys.isEmpty else { throw TermFailure.stale }
-        let tabs = try terminal.tabs()
-        var known = pairs[id]
-        if known == nil, case .found(let tab) = Pairing.resolve(info.ttys,tabs:tabs) { known = tab }
-        guard let tab = known, info.ttys.contains(tab.tty), tabs.contains(tab) else { throw TermFailure.stale }
-        pairs[id] = tab
-        if op == "save" {
-            if data.items[i].protected && ask("Replace saved layout?","Saving this single pane will overwrite the previous layout.",buttons:["Cancel","Replace"]) != 1 { return }
-            let saved = try engine.snapshot(id)
-            try store.update(&data) {
-                $0.items[i].snapshot = saved
-                $0.items[i].protected = false
-                $0.items[i].restoring = nil
-            }
-            sidebar.message("Layout saved")
-        } else if op == "dock" {
-            following = true
-            lastFrame = .zero
-            sidebar.window?.setFrame(frames().0,display:true)
-            try terminal.focus(tab,rect:frames().1)
-            return
-        } else {
-            try engine.action(id,op)
-            refresh()
-            sync()
+        if let next = queued {
+            queued = nil
+            DispatchQueue.main.async { [weak self] in self?.handle("open",next) }
         }
-        if (try? terminal.front()?.0) != tab { try terminal.focus(tab) }
     }
 }
