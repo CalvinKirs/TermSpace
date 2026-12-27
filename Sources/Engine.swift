@@ -1,0 +1,203 @@
+import Foundation
+
+enum EngineError: LocalizedError {
+    case missing, layout, invalid, failed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missing: return "Could not find tmux. Use Homebrew to install tmux and try again."
+        case .layout: return "Make the window larger and try restoring the layout again."
+        case .invalid: return "Invalid workspace ID or action."
+        case .failed(let message): return "tmux failed. \(message)"
+        }
+    }
+}
+
+struct LiveSession {
+    let count: Int
+    let zoomed: Bool
+    var ttys: [String] = []
+}
+
+struct Engine {
+    let socket: String
+    let config: String
+    private let executable: String?
+
+    init(socket: String, config: String, executable: String? = nil) {
+        self.socket = socket
+        self.config = config
+        self.executable = executable
+    }
+
+    private var options: [String] { ["-L", socket, "-f", config] }
+
+    private func binary() throws -> String {
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        let dirs = ["/opt/homebrew/bin", "/usr/local/bin"] + path.components(separatedBy: ":")
+        let candidates = executable.map { [$0] } ?? dirs.filter { $0.hasPrefix("/") }.map { $0 + "/tmux" }
+        guard let found = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            throw EngineError.missing
+        }
+        return found
+    }
+
+    private func target(_ id: String) throws -> String {
+        guard UUID(uuidString: id) != nil else { throw EngineError.invalid }
+        return "=" + id
+    }
+
+    // Launch services with the account's login shell and a small environment,
+    // independent of a parent tmux client, editor or automation session.
+    private var environment: [String: String] {
+        let inherited = ProcessInfo.processInfo.environment
+        let shell = getpwuid(getuid()).map { String(cString: $0.pointee.pw_shell) } ?? "/bin/zsh"
+        var env = inherited.filter { ["HOME","USER","LOGNAME","TMPDIR","SSH_AUTH_SOCK","LANG"].contains($0.key) }
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["SHELL"] = shell
+        env["LC_CTYPE"] = "UTF-8"
+        return env
+    }
+
+    @discardableResult
+    private func run(_ args: [String], allowAbsent: Bool = false) throws -> String {
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: try binary())
+        p.arguments = options + args
+        p.environment = environment
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = pipe
+        p.standardError = pipe
+        // waitUntilExit spins the caller's run loop, reentering sidebar actions.
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
+        try p.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        done.wait()
+        var output = String(decoding: data, as: UTF8.self)
+        if output.last == "\n" { output.removeLast() }
+        if p.terminationStatus != 0 {
+            if allowAbsent && (output.hasPrefix("no server running on ") ||
+                (output.hasPrefix("error connecting to ") && output.hasSuffix("(No such file or directory)"))) {
+                return ""
+            }
+            if output.contains("no space for new pane") { throw EngineError.layout }
+            throw EngineError.failed(output)
+        }
+        return output
+    }
+
+    func sessions() throws -> [String: LiveSession] {
+        let output = try run(["list-sessions", "-F", "S #{session_name} #{window_panes} #{window_zoomed_flag}",
+                              ";", "list-clients", "-F", "C #{session_name} #{client_tty}"], allowAbsent: true)
+        var live = [String: LiveSession]()
+        for line in output.split(separator: "\n") {
+            let fields = line.split(separator: " ")
+            guard fields.count >= 2 else { throw EngineError.invalid }
+            let id = String(fields[1])
+            guard UUID(uuidString: id) != nil else { continue }
+            if fields[0] == "S", fields.count == 4, let count = Int(fields[2]) {
+                live[id] = LiveSession(count: count, zoomed: fields[3] == "1")
+            } else if fields[0] == "C", fields.count == 3, live[id] != nil {
+                live[id]?.ttys.append(String(fields[2]))
+            } else {
+                throw EngineError.failed("Could not read session status.")
+            }
+        }
+        return live
+    }
+
+    func attachCommand(_ id: String) throws -> String {
+        let args = [try binary()] + options + ["attach-session", "-t", try target(id)]
+        let quoted = args.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        return "exec /usr/bin/env -u TMUX -u TMUX_PANE -u TMUX_TMPDIR " + quoted.joined(separator: " ")
+    }
+
+    func action(_ id: String, _ op: String) throws {
+        let t = try target(id) + ":"
+        switch op {
+        case "right", "down":
+            try run(["split-window", "-t", t, op == "right" ? "-h" : "-v", "-c", "#{pane_current_path}"])
+        case "zoom":
+            try run(["resize-pane", "-Z", "-t", t])
+        case "L", "R", "U", "D":
+            try run(["select-pane", "-" + op, "-t", t])
+        default: throw EngineError.invalid
+        }
+    }
+
+    func snapshot(_ id: String) throws -> Snapshot {
+        let t = try target(id) + ":"
+        let raw = try run(["display-message", "-pt", t, "#{window_layout}", ";",
+                           "list-panes", "-t", t, "-F", "#{pane_id}\t#{pane_current_path}"])
+        var lines = raw.split(separator: "\n").makeIterator()
+        guard let layout = lines.next() else { throw EngineError.layout }
+        var paths = [Int: String]()
+        while let line = lines.next() {
+            let parts = line.split(separator: "\t", maxSplits: 1)
+            guard parts.count == 2, let pane = Int(parts[0].dropFirst()), parts[1].first == "/" else {
+                throw EngineError.failed("Could not read pane directories. Try again.")
+            }
+            paths[pane] = String(parts[1])
+        }
+        return try Snapshot.parse(layout, paths: paths)
+    }
+
+    // The first real client may have a different size than the detached window.
+    // Apply the entire tree atomically, without replacing any running shells.
+    func reflow(_ id: String, from snapshot: Snapshot) throws {
+        let target = try target(id) + ":"
+        let raw = try run(["display-message", "-pt", target, "#{window_id} #{window_width} #{window_height}", ";",
+                           "list-panes", "-t", target, "-F", "#{pane_id}"])
+        var lines = raw.split(separator: "\n").makeIterator()
+        guard let header = lines.next()?.split(separator: " "), header.count == 3,
+              let width = Int(header[1]), let height = Int(header[2]) else { throw EngineError.layout }
+        let tree = try snapshot.resized(width: width, height: height)
+        let paneIDs = lines.compactMap { Int($0.dropFirst()) }
+        let layout = try tree.tmuxLayout(panes: paneIDs)
+        try run(["select-layout", "-t", String(header[0]), layout])
+    }
+
+    func create(_ id: String, path: String, snapshot: Snapshot?, width: Int, height: Int) throws -> [String] {
+        let t = try target(id)
+        let tree = try snapshot?.resized(width: width, height: height)
+        var missing = [String]()
+        func directory(_ requested: String) -> String {
+            var isDir: ObjCBool = false
+            let fm = FileManager.default
+            guard requested.hasPrefix("/"), fm.fileExists(atPath: requested, isDirectory: &isDir),
+                  isDir.boolValue, fm.isExecutableFile(atPath: requested) else {
+                if !missing.contains(requested) { missing.append(requested) }
+                return fm.homeDirectoryForCurrentUser.path
+            }
+            // tmux -c treats # as a format prefix and a trailing ; as a command separator.
+            return requested.replacingOccurrences(of: "#", with: "##") + "/"
+        }
+
+        func restore(_ node: Snapshot, in pane: String) throws {
+            guard case .split(let horizontal, let children) = node else { return }
+            var current = pane
+            var remaining = horizontal ? node.width : node.height
+            for (i, child) in children.enumerated() {
+                let previous = current
+                if i + 1 < children.count {
+                    remaining -= (horizontal ? child.width : child.height) + 1
+                    current = try run(["split-window", "-d", "-t", current, horizontal ? "-h" : "-v",
+                                       "-l", String(remaining), "-c", directory(children[i+1].firstPath),
+                                       "-P", "-F", "#{pane_id}"])
+                }
+                try restore(child, in: previous)
+            }
+        }
+
+        let pane = try run(["new-session", "-d", "-s", id, "-x", String(width), "-y", String(height),
+                            "-c", directory(tree?.firstPath ?? path), "-P", "-F", "#{pane_id}"])
+        do {
+            if let tree { try restore(tree, in: pane) }
+        } catch {
+            _ = try? run(["kill-session", "-t", t])
+            throw error
+        }
+        return missing
+    }
+}
