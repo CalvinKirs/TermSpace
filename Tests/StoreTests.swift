@@ -27,6 +27,13 @@ import Foundation
         precondition(again.items[1].protected && again.items[1].snapshot == b.snapshot)
         precondition(again == state && !again.items[1].canSync)
         precondition(!again.canRemove(a.id, live:nil) && again.canRemove(a.id,live:[:]))
+        try store.update(&again) { $0.items[1].restoring = true; $0.items[1].protected = false }
+        var pending = try store.load()
+        pending.items[1].autoSave(child)
+        precondition(pending.items[1].snapshot == b.snapshot)
+        pending.items[1].restoring = nil
+        pending.items[1].autoSave(child)
+        precondition(pending.items[1].snapshot == child)
         let fd = try FileManager.default.attributesOfItem(atPath:store.file.path)
         precondition(fd[.posixPermissions] as? Int == 0o600)
         let win = TermTab(window:3, tty:"/dev/ttys001")

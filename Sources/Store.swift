@@ -8,7 +8,8 @@ struct Space: Codable, Equatable {
     var favorite = false
     var snapshot: Snapshot?
     var protected = false
-    var canSync: Bool { !protected }
+    var restoring: Bool?
+    var canSync: Bool { !protected && restoring != true }
     mutating func autoSave(_ value:Snapshot) {
         if canSync { snapshot = value }
     }

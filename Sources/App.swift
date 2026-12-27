@@ -12,7 +12,7 @@ final class App:NSObject, NSApplicationDelegate {
     var live:[String:LiveSession]?
     var pairs = [String:TermTab]()
     var opening = Set<String>()
-    var pendingLayout = [String:Snapshot]()
+    var verified: (String, TermTab, TimeInterval)?
     var loaded = false
     var following = true
     var busy = false
@@ -91,6 +91,19 @@ final class App:NSObject, NSApplicationDelegate {
     func refresh(force:Bool = false) {
         do {
             live = try engine.sessions()
+            for i in data.items.indices where data.items[i].restoring == true {
+                let item = data.items[i]
+                guard let saved = item.snapshot, let info = live?[item.id], !info.ttys.isEmpty else { continue }
+                do {
+                    try engine.reflow(item.id,from:saved)
+                    try store.update(&data) { $0.items[i].restoring = nil }
+                } catch {
+                    data.items[i].restoring = nil
+                    data.items[i].protected = true
+                    persist()
+                    sidebar.message("Snapshot kept. Save to replace.",error:true)
+                }
+            }
             sidebar.display(data,sessions:live,force:force)
         } catch {
             live = nil
@@ -104,7 +117,7 @@ final class App:NSObject, NSApplicationDelegate {
         var candidate = data
         for i in data.items.indices {
             let item = data.items[i]
-            guard item.canSync, pendingLayout[item.id] == nil, live[item.id] != nil else { continue }
+            guard item.canSync, live[item.id] != nil else { continue }
             if let snap = try? engine.snapshot(item.id), snap != item.snapshot {
                 candidate.items[i].autoSave(snap)
             }
@@ -122,7 +135,8 @@ final class App:NSObject, NSApplicationDelegate {
         if poll % ((inFront || NSApp.isActive) ? 8 : 28) == 0 {
             if !data.items.isEmpty || testing { refresh(); sync() }
         }
-        guard inFront, following, sidebar.window?.isVisible == true, let live,
+        verified = nil
+        guard inFront, (following || data.shortcuts), let live,
               live.values.contains(where:{!$0.ttys.isEmpty}), let (tab,rect) = try? terminal.front(),
               let id = live.first(where:{ $0.value.ttys.contains(tab.tty) })?.key,
               data.items.contains(where:{ $0.id == id }) else { lastFrame = .zero; return }
@@ -135,6 +149,8 @@ final class App:NSObject, NSApplicationDelegate {
             pairs[id] = tab
             lastFrame = .zero
         }
+        verified = (id,tab,ProcessInfo.processInfo.systemUptime)
+        guard following, sidebar.window?.isVisible == true else { return }
         if data.selected != id {
             data.selected = id
             persist()
@@ -165,11 +181,11 @@ final class App:NSObject, NSApplicationDelegate {
     }
 
     private func shortcut(_ op:String) -> Bool {
-        guard !busy, terminal.active, let (tab,_) = try? terminal.front(),
-              let id = pairs.first(where:{$0.value == tab})?.key,
-              let clients = try? engine.sessions()[id]?.ttys, clients.contains(tab.tty) else { return false }
+        guard !busy, terminal.active, let (id,tab,when) = verified,
+              ProcessInfo.processInfo.systemUptime - when < 0.65 else { return false }
         DispatchQueue.main.async { [weak self] in
-            guard let self, (try? self.terminal.front()?.0) == tab else { return }
+            guard let self, !self.busy, (try? self.terminal.front()?.0) == tab,
+                  let clients = try? self.engine.sessions()[id]?.ttys, clients.contains(tab.tty) else { return }
             if op == "search" { self.sidebar.focusSearch() } else { self.handle(op,id) }
         }
         return true
@@ -218,18 +234,22 @@ final class App:NSObject, NSApplicationDelegate {
         let (left,right) = frames()
         var warnings = [String]()
         if info == nil {
-            pendingLayout[id] = nil
             if item.snapshot != nil {
-                try store.update(&data) { $0.items[i].protected = true }
+                try store.update(&data) {
+                    $0.items[i].protected = false
+                    $0.items[i].restoring = true
+                }
             }
             let width = max(40,Int(right.width/8))
             let height = max(12,Int((right.height-34)/16))
             do {
                 warnings = try engine.create(id,path:item.path,snapshot:item.snapshot,width:width,height:height)
-                pendingLayout[id] = item.snapshot
             } catch EngineError.layout {
                 guard ask("The layout needs a larger window","Open a single pane while keeping your saved layout.",buttons:["Open One Pane","Cancel"]) == 0 else { return }
-                try store.update(&data) { $0.items[i].protected = true }
+                try store.update(&data) {
+                    $0.items[i].protected = true
+                    $0.items[i].restoring = nil
+                }
                 warnings = try engine.create(id,path:item.path,snapshot:nil,width:width,height:height)
             }
             info = try engine.sessions()[id]
@@ -269,21 +289,6 @@ final class App:NSObject, NSApplicationDelegate {
             self.refresh()
             if self.live?[id]?.ttys.contains(tab.tty) == true {
                 self.opening.remove(id)
-                if let saved = self.pendingLayout.removeValue(forKey:id) {
-                    do {
-                        try self.engine.reflow(id,from:saved)
-                        if let index = self.data.items.firstIndex(where:{$0.id == id}) {
-                            try self.store.update(&self.data) { $0.items[index].protected = false }
-                        }
-                    }
-                    catch {
-                        if let i = self.data.items.firstIndex(where:{$0.id == id}) {
-                            self.data.items[i].protected = true
-                            self.persist()
-                        }
-                        self.sidebar.message("Layout kept. Enlarge the window.",error:true)
-                    }
-                }
                 self.sync()
             } else if remaining > 0 {
                 self.waitForClient(id,tab,remaining:remaining-1)
@@ -308,8 +313,8 @@ final class App:NSObject, NSApplicationDelegate {
             try store.update(&data) {
                 $0.items[i].snapshot = saved
                 $0.items[i].protected = false
+                $0.items[i].restoring = nil
             }
-            pendingLayout[id] = nil
             sidebar.message("Layout saved")
         } else if op == "dock" {
             following = true

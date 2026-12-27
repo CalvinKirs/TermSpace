@@ -50,6 +50,17 @@ def bench(count):
         settle(60)
         measure('idle')
         if count==4:
+            other=str(uuid.uuid4()).upper()
+            mux('new-session','-d','-s',other,'-c',str(folder))
+            tty=mux('list-clients','-F','#{client_tty}')
+            for _ in range(30):
+                mux('switch-client','-c',tty,'-t',other)
+                settle(.07)
+                mux('switch-client','-c',tty,'-t',space)
+                settle(.07)
+            mux('kill-session','-t',other)
+            settle(60)
+            measure('workspace-switch')
             for pane in mux('list-panes','-F','#{pane_id}').splitlines():
                 mux('send-keys','-t',pane,'seq 1 6500','Enter')
             for n in range(60): mux('select-pane','-t',':.+')

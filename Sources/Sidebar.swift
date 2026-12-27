@@ -19,6 +19,7 @@ private final class WorkspaceRow:NSStackView {
     }
     var open: (() -> Void)?
     override func mouseDown(with event:NSEvent) { open?() }
+    override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds,cursor:.pointingHand) }
 }
 
@@ -43,6 +44,7 @@ private final class CommandButton: NSButton {
     }
     @available(*, unavailable) required init?(coder:NSCoder) { fatalError() }
     @objc private func fire() { command() }
+    override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
     override func resetCursorRects() {
         if isEnabled { addCursorRect(bounds,cursor:.pointingHand) }
     }
