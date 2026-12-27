@@ -2,9 +2,9 @@
 
 A native macOS terminal for local workspaces. Split a shell into panes, drag the dividers, and close the window without stopping your work. When you reopen TermSpace, it reconnects to your last session.
 
-![TermSpace 2.2 with the Graphite sidebar and three terminal panes](docs/TermSpace.png)
+![TermSpace 2.4 with the Graphite sidebar and three terminal panes](docs/TermSpace.png)
 
-**New in 2.3** · Right-click any pane and choose **Rename Pane…**, or press **⇧⌘R** to rename the active pane. Click its name beside **×** to edit it again. Save an empty name to remove the label. Hold **Shift** to temporarily hide pane labels and close buttons while reading or selecting text. Pane names are saved with the layout and stay separate from workspace names.
+**Pane names** · Right-click any pane and choose **Rename Pane…**, or press **⇧⌘R** to rename the active pane. Click its name beside **×** to edit it again. Save an empty name to remove the label. Hold **Shift** to temporarily hide pane labels and close buttons while reading or selecting text. Pane names are saved with the layout and stay separate from workspace names.
 
 ## Build and run
 
@@ -44,7 +44,9 @@ You can also type `exit` to end a shell. If a saved layout is too large for the 
 
 ## Sidebar and terminal themes
 
-**Graphite** is the default sidebar. To try **Phosphor**, open the gear menu at the bottom of the sidebar and choose **Use Phosphor Sidebar**. Choose **Use Graphite Sidebar** to switch back. The sidebar choice persists across launches and leaves the terminal profile unchanged.
+**Graphite** is the default sidebar. Three [pixel cats](docs/PixelCats.gif) chase a spark below the workspace list. Click one to make it roll, or choose **Hide Pixel Cats** from the gear menu. The cats yield to a long list and stay still when macOS Reduce Motion is on.
+
+To try **Phosphor**, open the gear menu at the bottom of the sidebar and choose **Use Phosphor Sidebar**. Choose **Use Graphite Sidebar** to switch back. The sidebar choice persists across launches and leaves the terminal profile unchanged.
 
 ![The same three-pane workspace with the Phosphor sidebar](docs/Phosphor.png)
 

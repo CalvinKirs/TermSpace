@@ -22,6 +22,7 @@ struct Library: Codable, Equatable {
     var shortcuts = false
     var theme: String?
     var phosphorSidebar: Bool?
+    var hideCats: Bool?
     func canRemove(_ id:String, live:[String:LiveSession]?) -> Bool {
         guard let live else { return false }
         return live[id] == nil && items.contains { $0.id == id }

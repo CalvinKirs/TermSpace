@@ -33,8 +33,10 @@ extension App {
     @objc private func findSpace() { handle("search") }
     @objc private func showSettings() { handle("options") }
     func options() {
-        let cmd = popup.show([
-            ("sidebarStyle",data.phosphorSidebar == true ? "Use Graphite Sidebar" : "Use Phosphor Sidebar"),
+        let green = data.phosphorSidebar == true
+        var appearance = [("sidebarStyle",green ? "Use Graphite Sidebar" : "Use Phosphor Sidebar")]
+        if !green { appearance.append(("cats",data.hideCats == true ? "Show Pixel Cats" : "Hide Pixel Cats")) }
+        let cmd = popup.show(appearance + [
             ("theme","Change Terminal Theme…"),("toggle","Toggle Sidebar    ⌘B"),("larger","Increase Font Size    ⌘+"),("smaller","Decrease Font Size    ⌘−"),("normal","Reset Font Size    ⌘0"),
             ("retry","Refresh Sessions"),("",""),("help","Help"),("quit","Quit TermSpace")
         ])

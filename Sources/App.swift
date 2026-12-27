@@ -250,8 +250,11 @@ import SwiftTerm
                     persist()
                     sidebar.display(data,sessions:live)
                 }
-            case "sidebarStyle":
-                try store.update(&data) { $0.phosphorSidebar = $0.phosphorSidebar != true }
+            case "sidebarStyle","cats":
+                try store.update(&data) { library in
+                    if op == "cats" { library.hideCats = library.hideCats != true }
+                    else { library.phosphorSidebar = library.phosphorSidebar != true }
+                }
                 sidebar.display(data,sessions:live)
                 sidebar.focus()
             case "theme":

@@ -85,8 +85,32 @@ import SwiftTerm
         term.send(txt:"printf 'UTF-8 🚀 %d\\n' 2468\r")
         try check(term.visibleRowsText(0..<term.terminalDimensions.rows).joined().contains("UTF-8 🚀 2468"),"UTF-8 shell round trip")
         let w = term.frame.width
+        let cats = ui.sidebar.cats
+        try check(!cats.isHidden && cats.frame.height >= 104,"Graphite has space for the cats")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let point = cats.convert(cats.centers[1],to:nil)
+            try check(win.contentView?.hitTest(point) === cats,"Middle cat is clickable")
+            for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                win.sendEvent(NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                    windowNumber:win.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!)
+            }
+            try check(cats.rolls[1] == cats.tick && win.firstResponder === term,"Cat rolls without taking keyboard focus")
+        } else {
+            try check(!cats.running,"Reduce Motion stops the cat animation")
+        }
+        ui.handle("cats")
+        try check(try store.load().hideCats == true && cats.isHidden && !cats.running,"Cat preference saves and stops animation")
+        ui.handle("cats")
+        try check(!cats.isHidden && term.frame.width == w,"Showing cats preserves terminal width")
+        var crowded = ui.data
+        for i in 1...20 { crowded.items.append(Space(name:"Item \(i)",path:directory.path)) }
+        ui.sidebar.display(crowded,sessions:ui.live)
+        try check(cats.isHidden && !cats.running,"Cats yield to a full list")
+        ui.sidebar.display(ui.data,sessions:ui.live)
+        try check(!cats.isHidden,"Cats return when space is available")
         ui.handle("toggle")
         wait(0.35)
+        try check(cats.isHidden && !cats.running,"Collapsed sidebar pauses cats")
         try check(term.frame.width > w && win.firstResponder === term,"Sidebar collapse and focus")
         ui.handle("toggle")
         wait(0.35)
@@ -132,6 +156,7 @@ import SwiftTerm
         let originalTheme = ui.data.theme
         for green in [true,false,true] {
             ui.handle("sidebarStyle")
+            try check(cats.isHidden == green && (!green || !cats.running),"Cats only play on Graphite")
             try check(store.load().phosphorSidebar == green && ui.data.theme == originalTheme,"Sidebar style saved independently")
             try check(targetsVisible(3) && term.frame.width == w,"Sidebar style preserves pane geometry")
         }

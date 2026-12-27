@@ -126,6 +126,7 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     var onAction: (String,String?) -> Void = {_,_ in}
     let search = NSSearchField()
     private let bg = SidebarLandscape()
+    let cats = PixelCats()
     private let brand = SpaceMark()
     private let name = label("TermSpace",size:17,weight:.semibold,color:.ink(0xf1f2f4))
     private let indicator = NSImageView()
@@ -199,6 +200,7 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
         body.spacing = 14
         body.translatesAutoresizingMaskIntoConstraints = false
         bg.addSubview(body)
+        bg.addSubview(cats)
         NSLayoutConstraint.activate([
             body.leadingAnchor.constraint(equalTo:bg.leadingAnchor,constant:padding),
             body.trailingAnchor.constraint(equalTo:bg.trailingAnchor,constant:-padding),
@@ -385,6 +387,7 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
         hiddenList.toggle()
         sidebarOffset.constant = hiddenList ? -226 : 0
         headerInset.constant = hiddenList ? 87 : 16
+        fitLandscape()
         window?.contentView?.layoutSubtreeIfNeeded()
         focus()
     }
@@ -393,7 +396,13 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
         window?.makeFirstResponder(terminal)
     }
     @objc private func fitLandscape() {
-        bg.sceneHeight = max(0,scroll.bounds.height-list.bounds.height)
+        let free = max(0,scroll.bounds.height-list.bounds.height)
+        bg.sceneHeight = free
+        cats.isHidden = green || hiddenList || state.hideCats == true || free < 112
+        if !cats.isHidden {
+            let bottom = scroll.convert(scroll.bounds,to:bg).minY
+            cats.frame = NSRect(x:0,y:ceil(bottom),width:226,height:min(178,floor(free)-8))
+        }
     }
     private func showControls() {
         for button in paneButtons {
@@ -458,6 +467,7 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
         let redraw = styleChanged || force || changed || status != summary || library.selected != state.selected || library.collapsed != state.collapsed || known != (sessions != nil)
         status = summary
         state = library
+        fitLandscape()
         live = sessions ?? [:]
         known = sessions != nil
         guard redraw else { return }
