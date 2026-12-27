@@ -5,6 +5,47 @@ import Foundation
         if try !test() { throw EngineError.failed("Assertion failed at line \(line)") }
     }
 
+    static func eventually(line: UInt = #line, _ condition: () throws -> Bool) throws {
+        for _ in 0..<80 {
+            if try condition() { return }
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        throw EngineError.failed("Timed out at line \(line)")
+    }
+
+    // Run the exact command handed to SwiftTerm with a real terminal and known PID.
+    static func attach(_ engine: Engine, to id: String) throws -> (Process, FileHandle) {
+        let launch = try engine.launch(id)
+        try check(launch.path.hasPrefix("/") && launch.path.hasSuffix("/tmux"))
+        let env = Dictionary(uniqueKeysWithValues: launch.env.map {
+            let parts = $0.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            return (String(parts[0]), String(parts[1]))
+        })
+        try check(env["TERM"] == "xterm-256color" && env["COLORTERM"] == "truecolor")
+        try check(env["LC_CTYPE"] == "UTF-8")
+        try check(!env.keys.contains { $0.hasPrefix("TMUX") || $0.hasPrefix("CODEX_") })
+
+        var master: Int32 = -1, slave: Int32 = -1
+        var size = winsize(ws_row: 31, ws_col: 101, ws_xpixel: 0, ws_ypixel: 0)
+        try check(openpty(&master, &slave, nil, nil, &size) == 0)
+        let control = FileHandle(fileDescriptor: master, closeOnDealloc: true)
+        let terminal = FileHandle(fileDescriptor: slave, closeOnDealloc: true)
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: launch.path)
+        client.arguments = launch.args
+        client.environment = env
+        client.standardInput = terminal
+        client.standardOutput = terminal
+        client.standardError = terminal
+        control.readabilityHandler = { handle in
+            if handle.availableData.isEmpty { handle.readabilityHandler = nil }
+        }
+        try client.run()
+        try terminal.close()
+        try eventually { try engine.clientSession(pid: client.processIdentifier) == id }
+        return (client, control)
+    }
+
     static func main() throws {
         let socket = UUID().uuidString
         let fileManager = FileManager.default
@@ -22,6 +63,7 @@ import Foundation
             let p = Process(), pipe = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             p.arguments = ["tmux", "-L", socket, "-f", config] + args
+            p.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("TMUX") }
             p.standardOutput = pipe
             try p.run()
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -36,6 +78,9 @@ import Foundation
             fatalError("out-of-range persisted layout accepted")
         } catch EngineError.layout {}
         try check(engine.sessions().isEmpty)
+        try check(engine.clientSession(pid: getpid()) == nil)
+        try engine.configureEmbedded()
+        do { _ = try engine.launch("bad"); fatalError("invalid id accepted") } catch EngineError.invalid {}
         do {
             _ = try Engine(socket: socket, config: config, executable: dir.path + "/missing").sessions()
             fatalError("missing tmux reported as stopped")
@@ -52,6 +97,19 @@ import Foundation
         try check(tmux("show-options", "-gv", "history-limit") == "2000")
         try check(tmux("show-options", "-gv", "status") == "off")
         try check(!tmux("show-environment", "-g").contains("CODEX_"))
+        func checkEmbeddedOptions() throws {
+            for workspace in [id, other] {
+                try check(tmux("show-options", "-Av", "-t", workspace, "mouse") == "on")
+                try check(tmux("show-options", "-Av", "-t", workspace, "status") == "off")
+                try check(tmux("show-options", "-Awv", "-t", workspace, "window-size") == "latest")
+                try check(tmux("show-options", "-Awv", "-t", workspace, "pane-border-style") == "fg=#53606f")
+                try check(tmux("show-options", "-Awv", "-t", workspace, "pane-active-border-style") == "fg=#51d4b1")
+            }
+            let keys = try tmux("list-keys", "-T", "root").split(separator: "\n")
+            try check(keys.contains { $0.contains("DoubleClick1Pane") && $0.contains("resize-pane -Z") })
+            try check(keys.contains { $0.contains("MouseDrag1Border") && $0.contains("resize-pane -M") })
+        }
+        try checkEmbeddedOptions()
         try engine.action(id, "right")
         try tmux("resize-pane", "-t", id, "-x", "30")
         try engine.action(id, "down")
@@ -77,6 +135,63 @@ import Foundation
         try engine.action(id, "zoom")
         try check(engine.snapshot(id) == saved)
         try check(tmux("list-panes", "-t", id, "-F", "#{pane_pid}") == pids)
+
+        // Simulate a server started by the previous app, with one external client.
+        try tmux("set-option", "-g", "mouse", "off", ";", "set-option", "-g", "status", "on",
+                 ";", "set-option", "-wg", "pane-border-style", "default",
+                 ";", "set-option", "-w", "-t", other, "window-size", "manual",
+                 ";", "unbind-key", "-T", "root", "DoubleClick1Pane")
+        let (external, outside) = try attach(engine, to: id)
+        defer { try? outside.close() }
+        try engine.configureEmbedded()
+        try checkEmbeddedOptions()
+        let (client, input) = try attach(engine, to: id)
+        defer { try? input.close() }
+        let pid = client.processIdentifier
+        try check(tmux("list-clients", "-F", "#{client_termfeatures}").contains("RGB"))
+        try check(engine.clientSession(pid: getpid()) == nil)
+        do {
+            try engine.switchClient(pid: getpid(), to: other)
+            fatalError("unknown PID switched a client")
+        } catch {}
+        do {
+            try engine.switchClient(pid: pid, to: "bad")
+            fatalError("invalid target accepted")
+        } catch EngineError.invalid {}
+        try check(engine.sessions()[id]?.ttys.count == 2)
+        let historyPane = try tmux("split-window", "-t", other, "-h", "-P", "-F", "#{pane_id}",
+                                   "/bin/sh", "-c", "echo keep-history; /usr/bin/seq 200; exec /bin/cat")
+        func history() throws -> String { try tmux("capture-pane", "-p", "-S", "-", "-t", historyPane) }
+        try eventually { try history().contains("200") }
+        try check(!tmux("capture-pane", "-p", "-t", historyPane).contains("keep-history"))
+        try engine.switchClient(pid: pid, to: other)
+        try check(engine.clientSession(pid: pid) == other)
+        try check(engine.clientSession(pid: external.processIdentifier) == id)
+        try engine.switchClient(pid: pid, to: id)
+        try check(engine.clientSession(pid: pid) == id)
+        try check(history().contains("keep-history"))
+
+        // SGR mouse reports, using one-based terminal coordinates.
+        let click = "\u{1b}[<0;5;5M\u{1b}[<0;5;5m"
+        try input.write(contentsOf: Data((click + click).utf8))
+        try eventually { try engine.sessions()[id]?.zoomed == true }
+        try check(tmux("display-message", "-p", "-t", id, "#{pane_index}") == "0")
+        Thread.sleep(forTimeInterval: 0.45) // Let tmux's triple-click timer expire.
+        try input.write(contentsOf: Data((click + click).utf8))
+        try eventually { try engine.sessions()[id]?.zoomed == false }
+
+        func leftWidth() throws -> Int {
+            Int(try tmux("display-message", "-p", "-t", id + ":.0", "#{pane_width}"))!
+        }
+        let start = try leftWidth() + 1, end = start - 5
+        let drag = "\u{1b}[<0;\(start);4M\u{1b}[<32;\(end);4M\u{1b}[<0;\(end);4m"
+        try input.write(contentsOf: Data(drag.utf8))
+        try eventually { try leftWidth() == end - 1 }
+        try check(tmux("list-panes", "-t", id, "-F", "#{pane_pid}") == pids)
+        try tmux("detach-client", "-s", id)
+        try eventually { !external.isRunning && !client.isRunning }
+        try check(external.terminationStatus == 0 && client.terminationStatus == 0)
+        try check(engine.clientSession(pid: pid) == nil)
 
         // A real PTY client detaches and reattaches without replacing any shells.
         for _ in 0..<2 {
@@ -132,6 +247,6 @@ import Foundation
         try engine.action(id, "right")
         try check(engine.sessions()[id]?.zoomed == false)
         try check(engine.sessions()[id]?.count == 4)
-        print("Engine sessions, PTY reattachment and layout restoration passed")
+        print("Engine sessions, PTY switching, mouse, history and layout restoration passed")
     }
 }

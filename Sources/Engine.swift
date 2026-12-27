@@ -39,7 +39,7 @@ struct Engine {
         guard let found = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw EngineError.missing
         }
-        return found
+        return URL(fileURLWithPath: found).path
     }
 
     private func target(_ id: String) throws -> String {
@@ -107,8 +107,52 @@ struct Engine {
         return live
     }
 
+    func launch(_ id: String) throws -> (path: String, args: [String], env: [String]) {
+        var env = environment
+        env["TERM"] = "xterm-256color"
+        env["COLORTERM"] = "truecolor"
+        return (try binary(), options + ["attach-session", "-t", try target(id)],
+                env.map { "\($0.key)=\($0.value)" })
+    }
+
+    private func client(pid: Int32) throws -> (session: String, tty: String)? {
+        guard pid > 0 else { return nil }
+        let rows = try run(["list-clients", "-F", "#{client_pid}\t#{session_name}\t#{client_tty}"],
+                           allowAbsent: true)
+        for row in rows.split(separator: "\n") {
+            let fields = row.split(separator: "\t")
+            guard fields.count == 3, Int32(fields[0]) == pid,
+                  UUID(uuidString: String(fields[1])) != nil, fields[2].hasPrefix("/dev/") else { continue }
+            return (String(fields[1]), String(fields[2]))
+        }
+        return nil
+    }
+
+    func clientSession(pid: Int32) throws -> String? {
+        try client(pid: pid)?.session
+    }
+
+    func switchClient(pid: Int32, to id: String) throws {
+        let destination = try target(id)
+        guard let attached = try client(pid: pid) else { throw EngineError.failed("Terminal disconnected.") }
+        try run(["switch-client", "-c", attached.tty, "-t", destination])
+        guard try clientSession(pid: pid) == id else { throw EngineError.failed("Could not switch sessions.") }
+    }
+
+    // -f only applies when tmux starts. Reload the bundled defaults on an existing
+    // server and clear any local window-size override left by resize-window.
+    func configureEmbedded() throws {
+        let windows = try run(["source-file", config, ";", "list-windows", "-a", "-F", "#{window_id}"],
+                              allowAbsent: true)
+        let commands = windows.split(separator: "\n").map {
+            ["set-option", "-uw", "-t", String($0), "window-size"]
+        }
+        if !commands.isEmpty { try run(Array(commands.joined(separator: [";"]))) }
+    }
+
     func attachCommand(_ id: String) throws -> String {
-        let args = [try binary()] + options + ["attach-session", "-t", try target(id)]
+        let command = try launch(id)
+        let args = [command.path] + command.args
         let quoted = args.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         return "exec /usr/bin/env -u TMUX -u TMUX_PANE -u TMUX_TMPDIR " + quoted.joined(separator: " ")
     }
