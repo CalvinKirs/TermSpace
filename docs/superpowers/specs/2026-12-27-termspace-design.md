@@ -1,0 +1,34 @@
+# TermSpace for Mac — native Terminal sidebar
+
+December 27, 2026 · Local edition
+
+## Workflow
+
+Open TermSpace on the Mac to see workspaces on the left and Terminal.app in an adjacent window on the right. Manage only local workspaces created through the sidebar. Leave existing terminals and remote machines alone.
+
+- Start with **New Workspace** and the home directory. Let users change the name and folder. Support search, renaming, favorites, and collapsible groups. Display session status, pane count, and selection.
+- Clicking a workspace brings its paired window forward or reopens the window and reattaches to the session. Each workspace has a separate window. Follow one window at a time and avoid creating duplicates on repeated clicks.
+- Offer **Split Right**, **Split Down**, **Toggle Zoom**, and **Save Layout** in the sidebar footer. New panes inherit the active directory. Support click selection and draggable dividers. Return focus to Terminal after each action.
+- Keep local tasks running when the user closes a window or quits the sidebar. Typing `exit` ends that shell. Only allow removal of stopped workspaces after confirmation. Keep directories and files intact.
+
+## Windows and permissions
+
+SwiftUI draws the sidebar and AppKit manages its window. Ask for macOS Automation access to Terminal when opening the first workspace. Use AppleScript `do script` only to launch a fixed local attach command in a new window. Verify ownership with window IDs, tab TTYs, and tmux clients. Ignore titles and never simulate input into existing shells. If the association is lost, stop controlling the window and prompt for reconnection.
+
+Reserve about 250 points on the left for new windows. Follow normal foreground Terminal windows as they move and resize. Keep the sidebar visible near screen edges, floating independently if necessary. Let other applications come forward. Keep reconnection available when Terminal is minimized or closed. Pause following in native full screen, on unmanaged tabs, or when ownership is uncertain. Offer **Dock Again**.
+
+Keep Accessibility access optional. With permission, handle shortcuts only when a managed Terminal tab is frontmost. Use ⌘D to split right, ⇧⌘D to split down, ⌘ and an arrow key to change panes, ⇧⌘Return to toggle zoom, and ⇧⌘P to focus search. Pass events through if the target is uncertain. Keep buttons working without shortcut permissions. If Automation access is denied, offer Settings and Retry without repeated prompts.
+
+## Sessions and recovery
+
+- Use a dedicated local tmux server named `termspace` with its own configuration. Preserve shell startup files, Terminal defaults, and global tmux settings. Check common Homebrew paths and PATH. If tmux is missing, explain how to install it and offer a retry.
+- Map each workspace UUID to a session and manage its current tmux window. Pass arguments as arrays to keep user names and paths out of shell commands. Reattach to live sessions without replaying startup commands. Label failed status queries as unknown.
+- Store workspace details, the last selection, the current layout, and pane directories in a private JSON file under `~/Library/Application Support/TermSpace`. Write changes atomically, sync periodically, and allow manual saves. Exclude terminal output, commands, credentials, and input history. On read failure, preserve the file and offer recovery instructions.
+- After a reboot or tmux shutdown, reopen a workspace from its latest layout and directories with a fresh shell in each pane. Running processes and unsaved edits cannot be restored. Fall back to the home directory with a warning for missing folders. If the layout cannot fit, offer one pane and protect the snapshot. SSH reconnection, cross-machine sync, and internal application state are outside the scope.
+
+## Acceptance tests
+
+1. Use temporary data and an isolated server. Verify that identically named workspaces operate independently and directories with spaces, Unicode characters, and quotes work.
+2. Reopen a managed window and check shell PIDs, working directories, and panes. Verify that unrelated windows stay untouched.
+3. Stop only the test server. Restore three panes and directories from a snapshot without replaying processes. Test missing folders, corrupt files, and missing dependencies.
+4. On an authorized desktop, test docking, switching, focus changes, shortcuts, and fallback after permission denial. Identify any untested cases.
