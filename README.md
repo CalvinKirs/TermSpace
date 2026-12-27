@@ -4,7 +4,7 @@ A native macOS terminal for local workspaces. Split a shell into panes, drag the
 
 ![TermSpace 2.2 with the Graphite sidebar and three terminal panes](docs/TermSpace.png)
 
-**New in 2.2** · The sidebar now previews each workspace’s pane layout. Choose between Graphite and Phosphor, or close an individual pane with its own **×** button.
+**New in 2.3** · Right-click any pane and choose **Rename Pane…**, or press **⇧⌘R** to rename the active pane. Click its name beside **×** to edit it again. Save an empty name to remove the label. Hold **Shift** to temporarily hide pane labels and close buttons while reading or selecting text. Pane names are saved with the layout and stay separate from workspace names.
 
 ## Build and run
 
@@ -64,6 +64,7 @@ TermSpace reads fonts, foreground, background, cursor and selection colors, and 
 | Search workspaces | ⌘F or ⇧⌘P |
 | Toggle the sidebar | ⌘B |
 | Split right or down | ⌘D or ⇧⌘D |
+| Rename the active pane | ⇧⌘R |
 | Focus a neighboring pane | ⌘ and an arrow key |
 | Zoom or restore the active pane | ⇧⌘Return |
 | Save the layout | ⌘S |

@@ -78,3 +78,18 @@ final class Popup:NSObject {
         return picked
     }
 }
+
+@MainActor func editPaneName(_ current:String) -> String? {
+    let alert = NSAlert()
+    alert.messageText = "Rename Pane"
+    alert.informativeText = "Enter up to 80 characters. Leave the field blank to remove the name."
+    let field = NSTextField(frame:NSRect(x:0,y:0,width:290,height:26))
+    field.stringValue = current
+    field.placeholderString = "Pane name"
+    alert.accessoryView = field
+    alert.addButton(withTitle:"Save")
+    alert.addButton(withTitle:"Cancel")
+    alert.window.initialFirstResponder = field
+    field.selectText(nil)
+    return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+}

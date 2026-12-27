@@ -5,6 +5,7 @@ final class Console: LocalProcessTerminalView {
     static let paper = NSColor(srgbRed:0.067,green:0.079,blue:0.099,alpha:1)
     var afterInteraction: (() -> Void)?
     var localCommand: ((String) -> Void)?
+    var onRenamePane: ((PaneTarget) -> Void)?
     weak var themeMenu:NSMenu?
     private var forwardRightClick = false
     private var controlClick = false
@@ -23,6 +24,13 @@ final class Console: LocalProcessTerminalView {
         guard let themeMenu, !event.modifierFlags.contains(.option) else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
+        let point = convert(event.locationInWindow,from:nil)
+        if let target = subviews.compactMap({ $0 as? PaneButton }).first(where:{ $0.paneRect(in:self).contains(point) }) {
+            let item = menu.addItem(withTitle:"Rename Pane…",action:#selector(renamePane(_:)),keyEquivalent:"")
+            item.target = self
+            item.representedObject = target.pane
+            menu.addItem(.separator())
+        }
         menu.addItem(.sectionHeader(title:"Terminal Themes"))
         for item in themeMenu.items {
             if let copy = item.copy() as? NSMenuItem { menu.addItem(copy) }
@@ -40,6 +48,9 @@ final class Console: LocalProcessTerminalView {
             item.keyEquivalentModifierMask = op == "right" ? [.command] : [.command,.shift]
         }
         return menu
+    }
+    @objc private func renamePane(_ item:NSMenuItem) {
+        if let pane = item.representedObject as? PaneTarget { onRenamePane?(pane) }
     }
     @objc private func split(_ sender:NSMenuItem) {
         if let op = sender.representedObject as? String { localCommand?(op) }
@@ -78,6 +89,20 @@ final class Console: LocalProcessTerminalView {
 }
 
 final class WorkspaceWindow: NSWindow {
+    var shiftChanged:((Bool) -> Void)?
+    override func sendEvent(_ event:NSEvent) {
+        if event.type == .flagsChanged { shiftChanged?(event.modifierFlags.contains(.shift)) }
+        super.sendEvent(event)
+    }
+    override func becomeKey() {
+        super.becomeKey()
+        shiftChanged?(NSEvent.modifierFlags.contains(.shift))
+    }
+    override func resignKey() {
+        super.resignKey()
+        shiftChanged?(false)
+    }
+
     override func performKeyEquivalent(with event:NSEvent) -> Bool {
         if let console = firstResponder as? Console, let operation = Keys.operation(event.keyCode,event.modifierFlags) {
             console.localCommand?(operation)

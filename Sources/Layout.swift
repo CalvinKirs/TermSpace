@@ -2,12 +2,12 @@ import Foundation
 
 // The dimensions are terminal cells, excluding each surrounding divider.
 enum Snapshot: Codable, Equatable {
-    case leaf(width: Int, height: Int, path: String)
+    case leaf(width: Int, height: Int, path: String, name: String? = nil)
     case split(horizontal: Bool, children: [Snapshot])
 
     var firstPath: String {
         switch self {
-        case .leaf(_, _, let path): return path
+        case .leaf(_, _, let path, _): return path
         case .split(_, let children): return children.first?.firstPath ?? ""
         }
     }
@@ -17,7 +17,7 @@ enum Snapshot: Codable, Equatable {
 
     private func extent(horizontal: Bool, minimum: Bool = false) -> Int {
         switch self {
-        case .leaf(let w, let h, _):
+        case .leaf(let w, let h, _, _):
             return minimum ? 1 : (horizontal ? w : h)
         case .split(let axis, let children):
             let sizes = children.map { $0.extent(horizontal: horizontal, minimum: minimum) }
@@ -28,7 +28,7 @@ enum Snapshot: Codable, Equatable {
     // Validate persisted dimensions before doing any arithmetic on the tree.
     private var validSizes: Bool {
         switch self {
-        case .leaf(let w, let h, _):
+        case .leaf(let w, let h, _, _):
             return (1...65535).contains(w) && (1...65535).contains(h)
         case .split(_, let children):
             return children.count >= 2 && children.allSatisfy(\.validSizes)
@@ -39,8 +39,8 @@ enum Snapshot: Codable, Equatable {
     func resized(width: Int, height: Int) throws -> Snapshot {
         guard (1...65535).contains(width), (1...65535).contains(height), validSizes else { throw EngineError.layout }
         switch self {
-        case .leaf(_, _, let path):
-            return .leaf(width: width, height: height, path: path)
+        case .leaf(_, _, let path, let name):
+            return .leaf(width: width, height: height, path: path, name: name)
         case .split(let horizontal, let children):
             let space = (horizontal ? width : height) - children.count + 1
             let minimum = children.map { $0.extent(horizontal: horizontal, minimum: true) }
@@ -66,7 +66,7 @@ enum Snapshot: Codable, Equatable {
 
     // tmux window_layout is the unzoomed tree. Each node starts with WxH,X,Y,
     // then either a pane number or a group delimited by {} (rows of panes) or [].
-    static func parse(_ layout: Substring, paths: [Int: String]) throws -> Snapshot {
+    static func parse(_ layout: Substring, paths: [Int: String], names: [Int: String] = [:]) throws -> Snapshot {
         guard let comma = layout.firstIndex(of: ",") else { throw EngineError.layout }
         var input = layout[layout.index(after: comma)...]
         var remaining = paths
@@ -89,8 +89,9 @@ enum Snapshot: Codable, Equatable {
             _ = try number()
             guard let token = input.popFirst() else { throw EngineError.layout }
             if token == "," {
-                guard let path = try remaining.removeValue(forKey: number()) else { throw EngineError.layout }
-                return .leaf(width: w, height: h, path: path)
+                let id = try number()
+                guard let path = remaining.removeValue(forKey: id) else { throw EngineError.layout }
+                return .leaf(width: w, height: h, path: path, name: names[id])
             }
             guard token == "[" || token == "{" else { throw EngineError.layout }
             var children = [try node()]

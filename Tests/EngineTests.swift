@@ -247,6 +247,27 @@ import Foundation
         try engine.action(id, "right")
         try check(engine.sessions()[id]?.zoomed == false)
         try check(engine.sessions()[id]?.count == 4)
+        let session = try engine.inspect(id)
+        let chosen = session.panes[1]
+        let literal = "API 🚀 #{pane_id} 'logs';"
+        try engine.rename(chosen,in:id,to:"  "+literal+" ")
+        let named = try engine.inspect(id)
+        try check(named.panes.compactMap(\.name) == [literal])
+        try check(named.panes[1].pid == chosen.pid && named.activeID == session.activeID)
+        try engine.action(id,"zoom")
+        try check(engine.snapshot(id) == named.layout)
+        try tmux("kill-server")
+        _ = try engine.create(id,path:a,snapshot:named.layout,width:160,height:50)
+        let restored = try engine.inspect(id)
+        try check(restored.layout == named.layout.resized(width:160,height:50))
+        try check(restored.panes.compactMap(\.name) == [literal])
+        do {
+            try engine.rename(chosen,in:id,to:"stale")
+            fatalError("Renamed a stale target")
+        } catch EngineError.invalid {}
+        try engine.rename(restored.panes.first { $0.name == literal }!,in:id,to:" ")
+        try check(engine.inspect(id).panes.allSatisfy { $0.name == nil })
+        print("Pane names follow layout restoration and clear safely")
         print("Engine sessions, PTY switching, mouse, history and layout restoration passed")
     }
 }

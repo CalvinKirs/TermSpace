@@ -178,7 +178,7 @@ import SwiftTerm
             let observer = NotificationCenter.default.addObserver(forName:NSMenu.didBeginTrackingNotification,
                 object:nil,queue:.main) { note in
                 MainActor.assumeIsolated {
-                    guard let menu = note.object as? NSMenu, menu.item(at:0)?.title == "Terminal Themes" else { return }
+                    guard let menu = note.object as? NSMenu, menu.item(withTitle:"Terminal Themes") != nil else { return }
                     tracked.value = menu
                     RunLoop.main.perform(inModes:[.eventTracking]) { menu.cancelTracking() }
                 }
@@ -191,6 +191,35 @@ import SwiftTerm
             precondition(["Copy","Paste","Split Right","Split Down"].allSatisfy { menu.item(withTitle:$0) != nil })
             print("PASS Context menu tracking",click.type.rawValue)
         }
+        let activePane = try engine.inspect(a.id).activeID
+        let otherPane = ui.sidebar.paneButtons.first { $0.pane.id != activePane }!
+        let box = otherPane.paneRect(in:term)
+        let location = term.convert(NSPoint(x:box.midX,y:box.midY),to:nil)
+        let rightClick = NSEvent.mouseEvent(with:.rightMouseDown,location:location,modifierFlags:[],
+            timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:win.windowNumber,context:nil,eventNumber:2,clickCount:1,pressure:1)!
+        let renameMenu = term.menu(for:rightClick)!
+        ui.promptPaneName = { _ in "API Logs" }
+        renameMenu.performActionForItem(at:renameMenu.indexOfItem(withTitle:"Rename Pane…"))
+        try check(ui.sidebar.paneButtons.contains { $0.pane.id == otherPane.pane.id && $0.nameButton?.title == "API Logs" },"Rename the clicked inactive pane")
+        try check(engine.inspect(a.id).activeID == activePane && win.firstResponder === term,"Rename preserves input focus")
+        ui.promptPaneName = { _ in "Shell" }
+        try check(key(15,[.command,.shift],"R"),"Rename shortcut")
+        try check(ui.sidebar.paneButtons.contains { $0.pane.id == activePane && $0.nameButton?.title == "Shell" },"Active pane renamed")
+        let chip = ui.sidebar.paneButtons.first { $0.pane.id == activePane }!.nameButton!
+        for shift in [true,false] {
+            let change = NSEvent.keyEvent(with:.flagsChanged,location:.zero,modifierFlags:shift ? [.shift] : [],
+                timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:win.windowNumber,context:nil,
+                characters:"",charactersIgnoringModifiers:"",isARepeat:false,keyCode:56)!
+            win.sendEvent(change)
+            let alpha:CGFloat = shift ? 0 : 1
+            try check(chip.alphaValue == alpha && ui.sidebar.paneButtons.allSatisfy { $0.alphaValue == alpha },"Shift temporarily reveals text under controls")
+        }
+        ui.promptPaneName = { current in precondition(current == "Shell"); return nil }
+        chip.performClick(nil)
+        try check(chip.superview === term,"Cancel rename")
+        ui.promptPaneName = { _ in "" }
+        chip.performClick(nil)
+        try check(chip.superview == nil,"Clear pane name")
         for name in ui.profiles.names {
             let key = "terminal:"+name
             let menu = term.menu(for:event)!
@@ -244,6 +273,7 @@ import SwiftTerm
         try check(relaunched.data.phosphorSidebar == true,"Sidebar choice survives restart")
         let panel = relaunched.sidebar
         try check(panel.paneButtons.count == 3,"Controls after restart")
+        try check(panel.paneButtons.first { $0.pane.id == otherPane.pane.id }?.nameButton?.title == "API Logs","Name survived relaunch and theme switches")
         let before = command("list-panes","-t",a.id,"-F","#{pane_pid}").components(separatedBy:"\n")
         let active = command("display-message","-pt",a.id+":","#{pane_pid}")
         let close = panel.paneButtons.first { String($0.pane.pid) != active }!

@@ -15,6 +15,7 @@ import SwiftTerm
     var live:[String:LiveSession]?
     private var loaded = false
     private var busy = false
+    var promptPaneName:(String) -> String? = { editPaneName($0) }
     var confirmClose: (Bool) -> Bool = { last in
         let title = last ? "Close the last pane?" : "Close this pane?"
         let note = last ? "This ends the shell and its running tasks. The workspace will stay in the sidebar." :
@@ -51,9 +52,13 @@ import SwiftTerm
         if !fixture { _ = sidebar.window?.setFrameAutosaveName("TermSpaceEmbedded") }
         sidebar.window?.delegate = self
         sidebar.onClosePane = { [weak self] pane in self?.closePane(pane) }
+        term.onRenamePane = { [weak self] pane in self?.renamePane(pane) }
         term.themeMenu = themeMenu
         term.processDelegate = self
-        term.localCommand = { [weak self] in self?.handle($0) }
+        term.localCommand = { [weak self] command in
+            if command == "renamePane" { self?.renamePane() }
+            else { self?.handle(command) }
+        }
         term.afterInteraction = { [weak self] in
             DispatchQueue.main.asyncAfter(deadline:.now()+0.10) {
                 guard let self, !self.busy, !self.shutdownRequested else { return }
@@ -185,6 +190,23 @@ import SwiftTerm
             sidebar.clearPaneTargets()
             sidebar.message("Unsaved · " + error.localizedDescription,error:true)
         }
+    }
+
+    private func renamePane(_ target:PaneTarget? = nil) {
+        guard !busy, !shutdownRequested, pending == nil, let id = sidebar.connected else { return }
+        busy = true
+        defer { busy = false; sidebar.focus() }
+        do {
+            guard try engine.clientSession(pid:pid) == id else { return }
+            let view = try engine.inspect(id)
+            guard let pane = view.panes.first(where:{ candidate in
+                if let target { return candidate.id == target.id && candidate.pid == target.pid }
+                return candidate.id == view.activeID
+            }), let text = promptPaneName(pane.name ?? ""), !shutdownRequested,
+                try engine.clientSession(pid:pid) == id else { return }
+            try engine.rename(pane,in:id,to:text)
+            sync()
+        } catch { sync(); report(error) }
     }
 
     private func closePane(_ pane:PaneTarget) {

@@ -22,6 +22,7 @@ struct LiveSession {
 struct PaneTarget: Equatable {
     let id:Int, pid:Int, left:Int, top:Int, width:Int, height:Int
     let zoomed:Bool
+    let name:String?
 }
 
 struct Engine {
@@ -178,29 +179,59 @@ struct Engine {
     func snapshot(_ id:String) throws -> Snapshot { try inspect(id).layout }
 
     // One tmux query supplies both the unzoomed layout and the visible hit targets.
-    func inspect(_ id:String) throws -> (layout:Snapshot, panes:[PaneTarget]) {
+    func inspect(_ id:String) throws -> (layout:Snapshot, panes:[PaneTarget], activeID:Int) {
         let t = try target(id) + ":"
-        let format = "#{pane_id}\t#{pane_pid}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{window_zoomed_flag}\t#{pane_active}\t#{pane_current_path}"
+        let format = "#{pane_id}\t#{pane_pid}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{window_zoomed_flag}\t#{pane_active}\t#{@termspace_name}\t#{pane_current_path}"
         let raw = try run(["display-message","-pt",t,"#{window_layout}",";",
                            "list-panes","-t",t,"-F",format])
         var lines = raw.split(separator:"\n").makeIterator()
         guard let layout = lines.next() else { throw EngineError.layout }
         var paths = [Int:String]()
         var panes = [PaneTarget]()
+        var names = [Int:String]()
+        var activeID:Int?
         while let line = lines.next() {
-            let fields = line.split(separator:"\t",maxSplits:8,omittingEmptySubsequences:false)
-            guard fields.count == 9, fields[0].first == "%", let pane = Int(fields[0].dropFirst()),
+            let fields = line.split(separator:"\t",maxSplits:9,omittingEmptySubsequences:false)
+            guard fields.count == 10, fields[0].first == "%", let pane = Int(fields[0].dropFirst()),
                   let pid = Int(fields[1]), let left = Int(fields[2]), let top = Int(fields[3]),
-                  let width = Int(fields[4]), let height = Int(fields[5]), fields[8].first == "/" else {
+                  let width = Int(fields[4]), let height = Int(fields[5]), fields[9].first == "/" else {
                 throw EngineError.failed("Could not read pane directories. Try again.")
             }
-            paths[pane] = String(fields[8])
+            paths[pane] = String(fields[9])
+            if fields[7] == "1" { activeID = pane }
+            if !fields[8].isEmpty, let bytes = Data(base64Encoded:String(fields[8])) {
+                names[pane] = String(data:bytes,encoding:.utf8)
+            }
             let zoomed = fields[6] == "1"
             if !zoomed || fields[7] == "1" {
-                panes.append(PaneTarget(id:pane,pid:pid,left:left,top:top,width:width,height:height,zoomed:zoomed))
+                panes.append(PaneTarget(id:pane,pid:pid,left:left,top:top,width:width,height:height,zoomed:zoomed,name:names[pane]))
             }
         }
-        return (try Snapshot.parse(layout,paths:paths),panes)
+        guard let activeID else { throw EngineError.invalid }
+        return (try Snapshot.parse(layout,paths:paths,names:names),panes,activeID)
+    }
+
+    // Keep the label separate from the shell-controlled terminal title. Encoding
+    // protects literal names from tmux formatting, separators, and tab parsing.
+    private func setName(_ value:String, on target:String) throws {
+        if value.isEmpty {
+            try run(["set-option","-pu","-t",target,"@termspace_name"])
+        } else {
+            let text = Data(value.utf8).base64EncodedString()
+            try run(["set-option","-p","-t",target,"@termspace_name",text])
+        }
+    }
+
+    func rename(_ pane:PaneTarget, in id:String, to text:String) throws {
+        guard try inspect(id).panes.contains(where:{
+            $0.id == pane.id && $0.pid == pane.pid && $0.name == pane.name
+        }) else { throw EngineError.invalid }
+        let name = text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard name.count <= 80, name.utf8.count <= 1024,
+              name.rangeOfCharacter(from:.controlCharacters) == nil else {
+            throw EngineError.failed("Use a single line with up to 80 characters.")
+        }
+        try setName(name,on:"%\(pane.id)")
     }
 
     func close(_ pane:PaneTarget, in id:String) throws {
@@ -241,7 +272,10 @@ struct Engine {
         }
 
         func restore(_ node: Snapshot, in pane: String) throws {
-            guard case .split(let horizontal, let children) = node else { return }
+            guard case .split(let horizontal, let children) = node else {
+                if case .leaf(_,_,_,let name?) = node { try setName(name,on:pane) }
+                return
+            }
             var current = pane
             var remaining = horizontal ? node.width : node.height
             for (i, child) in children.enumerated() {

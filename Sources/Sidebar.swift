@@ -133,6 +133,7 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     private var maps = [String:PaneMap]()
     private(set) var paneButtons = [PaneButton]()
     var onClosePane: (PaneTarget) -> Void = {_ in}
+    private var selectingText = false
     private var activeLayout:Snapshot?
     private let searchBox = NSView()
     private let searchKey = label("⌘F",size:11,weight:.medium,color:.secondaryLabelColor)
@@ -160,6 +161,11 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
                            styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],
                            backing:.buffered,defer:false)
         super.init(window:win)
+        win.shiftChanged = { [weak self] shift in
+            guard let self, shift != self.selectingText else { return }
+            self.selectingText = shift
+            self.showControls()
+        }
         win.minSize = NSSize(width:748,height:442)
         win.appearance = NSAppearance(named:.darkAqua)
         win.title = "TermSpace"
@@ -389,8 +395,14 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     @objc private func fitLandscape() {
         bg.sceneHeight = max(0,scroll.bounds.height-list.bounds.height)
     }
+    private func showControls() {
+        for button in paneButtons {
+            button.alphaValue = selectingText ? 0 : 1
+            button.nameButton?.alphaValue = button.alphaValue
+        }
+    }
     func clearPaneTargets() {
-        paneButtons.forEach { $0.removeFromSuperview() }
+        paneButtons.forEach { $0.nameButton?.removeFromSuperview(); $0.removeFromSuperview() }
         paneButtons = []
     }
     func updatePanes(_ panes:[PaneTarget],layout:Snapshot,for id:String) {
@@ -401,11 +413,13 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
             clearPaneTargets()
             paneButtons = panes.map { pane in
                 let button = PaneButton(pane) { [weak self] in self?.onClosePane($0) }
+                button.rename = terminal.onRenamePane
                 terminal.addSubview(button,positioned:.above,relativeTo:nil)
                 return button
             }
         }
         paneButtons.forEach { $0.place(in:terminal) }
+        showControls()
     }
     func showSession(_ id:String?) {
         if id != connected { clearPaneTargets(); activeLayout = nil }

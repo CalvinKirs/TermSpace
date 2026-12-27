@@ -8,6 +8,9 @@ import Foundation
         let a = Space(name:"Same", path:"/tmp/a 'b'")
         var b = Space(name:"Same", path:"/tmp")
         let child = Snapshot.leaf(width:20,height:10,path:"/tmp")
+        let legacy = Data(#"{"leaf":{"width":20,"height":10,"path":"/tmp"}}"#.utf8)
+        let decoded = try JSONDecoder().decode(Snapshot.self,from:legacy)
+        precondition(decoded == child)
         b.snapshot = .split(horizontal:true,children:[child,child])
         b.protected = true
         precondition(a.id != b.id)

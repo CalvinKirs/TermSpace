@@ -31,7 +31,15 @@ struct TerminalTheme {
             path.fill()
             NSColor.secondaryLabelColor.withAlphaComponent(0.4).setStroke()
             path.stroke()
-            ("›_" as NSString).draw(at:NSPoint(x:5,y:1),withAttributes:[.font:NSFont.monospacedSystemFont(ofSize:12,weight:.bold),.foregroundColor:foreground])
+            let glyph = NSBezierPath()
+            glyph.move(to:NSPoint(x:7,y:12))
+            glyph.line(to:NSPoint(x:10.5,y:8.5))
+            glyph.line(to:NSPoint(x:7,y:5))
+            glyph.move(to:NSPoint(x:13,y:5))
+            glyph.line(to:NSPoint(x:19,y:5))
+            foreground.setStroke()
+            glyph.lineWidth = 1.5
+            glyph.stroke()
             return true
         }
         return image
