@@ -1,4 +1,4 @@
-# TermSpace 2
+# TermSpace 2.1
 
 TermSpace is a native macOS terminal that keeps local sessions running when you close the window. Switch workspaces in the sidebar, split any pane, and drag dividers to adjust the layout. The sidebar collapses, and the window supports full screen. SwiftTerm handles rendering and input. A dedicated tmux server manages processes and layouts. TermSpace runs without Accessibility access or permission to control Terminal.app.
 
@@ -23,9 +23,15 @@ TermSpace opens your home directory on first launch. Click **+** to choose anoth
 
 Type `exit` to end a pane's shell. Closing the window or quitting TermSpace leaves background tasks running and using memory. Reopening the app reconnects to the last local session. After a Mac restart, TermSpace restores pane proportions and working directories with fresh shells. Running processes and unsaved edits cannot be recovered. If the window is too small, you can open a single pane and keep the saved layout until you choose to replace it.
 
+## Themes
+
+Use the **Themes** menu or the palette button in the sidebar. **Follow Terminal Default** checks the default Terminal.app profile when TermSpace opens or becomes active. Pick a specific profile to pin it, or choose **TermSpace Dark** for the original colors. The selection applies to all workspaces and persists across launches. After adding or editing profiles, choose **Reload Terminal Themes**.
+
+TermSpace reads profile names, fonts, foreground, background, cursor and selection colors, and the 16 ANSI colors. Terminal.app settings stay unchanged. Basic follows the system appearance when its colors are unspecified. Missing fonts fall back to the system monospaced font at the same size. Backgrounds are opaque. Background images, blur, startup commands, and key mappings are ignored. Changing font size adjusts the terminal grid. Press ⌘0 to reset the size for the current theme.
+
 ## Sessions and local data
 
-- Your login shell keeps its configuration. SwiftTerm handles rendering independently of Terminal.app themes and preferences. The local tmux server preserves local processes. SSH recovery depends on the remote host.
+- Your login shell keeps its existing configuration. SwiftTerm rendering may differ slightly from Terminal.app. Local tmux keeps local processes running. Recovery after an SSH disconnect depends on the remote host.
 - Upgrading from the paired version leaves existing Terminal.app windows open. Two clients attached to one workspace share input and output. To detach the old client and keep its processes running, press Ctrl+B, release, then press D in the old window.
 - TermSpace saves workspace metadata, directories, and layouts in `~/Library/Application Support/TermSpace/spaces.json`. The file excludes terminal output. Each tmux pane keeps up to 2,000 lines of scrollback. Global tmux and shell settings stay unchanged.
 - Run `tmux -L termspace ls` to list sessions on the dedicated server. TermSpace reconnects to one workspace at launch and renders one client at a time.

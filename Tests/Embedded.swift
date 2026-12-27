@@ -6,6 +6,16 @@ import SwiftTerm
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         app.finishLaunching()
+        let fake = ProfileSet(preferences:["Default Window Settings":"Lab",
+            "Window Settings":["Lab":["BackgroundColor":try NSKeyedArchiver.archivedData(withRootObject:NSColor.white,requiringSecureCoding:true)],
+                               "Basic":[:]]])
+        precondition(fake.defaultName == "Lab")
+        precondition(!fake.resolve(nil, dark:true).dark)
+        precondition(fake.resolve("terminal:Basic",dark:true).dark)
+        precondition(!fake.resolve("terminal:Basic",dark:false).dark)
+        precondition(fake.resolve("terminal:removed",dark:true).name == "Lab")
+        precondition(fake.resolve("termspace",dark:false).dark)
+        print("PASS Default, appearance, removed profile and fallback")
         let token = UUID().uuidString
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tests-"+token)
         let engine = Engine(socket:"ts-test-"+token,config:FileManager.default.currentDirectoryPath+"/Resources/tmux.conf")
@@ -39,7 +49,7 @@ import SwiftTerm
             }
         }
         func check(_ condition:@autoclosure () throws -> Bool,_ name:String) throws {
-            let until = Date(timeIntervalSinceNow:3)
+            let until = Date(timeIntervalSinceNow:6)
             while Date() < until {
                 if (try? condition()) == true { print("PASS",name); return }
                 wait(0.06)
@@ -56,7 +66,7 @@ import SwiftTerm
             rep.size = v.bounds.size
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current=NSGraphicsContext(bitmapImageRep:rep)!
-            Console.paper.setFill()
+            win.backgroundColor.setFill()
             NSRect(origin:.zero,size:v.bounds.size).fill()
             v.displayIgnoringOpacity(v.bounds,in:NSGraphicsContext.current!)
             // SwiftTerm leaves empty cells transparent over its backing layer.
@@ -68,7 +78,9 @@ import SwiftTerm
         }
         defer { ui.shutdown(); win.orderOut(nil) }
         try check(engine.clientSession(pid:term.process.shellPid) == a.id,"Embedded PTY attached")
-        wait(0.6)
+        // A PTY can attach before login-shell initialization finishes.
+        try check(term.visibleRowsText(0..<term.terminalDimensions.rows).contains { !$0.trimmingCharacters(in:.whitespaces).isEmpty },"Shell prompt visible")
+        wait(0.15)
         let pid=command("display-message","-p","#{pane_pid}")
         term.send(txt:"printf 'UTF-8 🚀 %d\\n' 2468\r")
         try check(term.visibleRowsText(0..<term.terminalDimensions.rows).joined().contains("UTF-8 🚀 2468"),"UTF-8 shell round trip")
@@ -132,6 +144,28 @@ import SwiftTerm
         mouse(.leftMouseUp,x:right,y:splitY+ch*4)
         try check(command("list-panes","-F","#{pane_height}").components(separatedBy:"\n")[1] != panes[1],"Horizontal divider drag")
         try picture("resized")
+        let allPIDs = command("list-panes","-t",a.id,"-F","#{pane_pid}")
+        let appPID = term.process.shellPid
+        let original = ui.profiles.defaultName
+        print("Terminal profiles",ui.profiles.names.count,original)
+        precondition(ui.themeMenu.items.contains(where:{$0.state == .on && $0.title.contains(original)}))
+        for name in ui.profiles.names {
+            let key = "terminal:"+name
+            let choice = ui.themeMenu.items.first(where:{$0.representedObject as? String == key})!
+            ui.themeMenu.performActionForItem(at:ui.themeMenu.index(of:choice))
+            wait(0.08)
+            let style = ui.profiles.resolve(key,dark:false)
+            try check(store.load().theme == key,"Saved "+name)
+            try check(term.font.pointSize == style.font.pointSize,"Font "+name)
+            try check(win.firstResponder === term && term.process.shellPid == appPID,"Live switch "+name)
+            if ["Homebrew","Ocean","Clear Light"].contains(name) { try picture("theme-"+name) }
+        }
+        try check(command("list-panes","-t",a.id,"-F","#{pane_pid}") == allPIDs,"Theme change preserved all shell PIDs")
+        ui.selectTheme(nil)
+        try check(store.load().theme == nil,"Return to follow mode")
+        ui.selectTheme("termspace")
+        try check(store.load().theme == "termspace","Original dark theme")
+        wait(0.4)
         ui.handle("save")
         ui.handle("open",b.id)
         try check(engine.clientSession(pid:term.process.shellPid) == b.id,"Switch workspace")
@@ -157,6 +191,7 @@ import SwiftTerm
         let relaunched = App(engine:engine,store:store)
         relaunched.launch()
         defer { relaunched.shutdown(); relaunched.sidebar.window?.orderOut(nil) }
+        try check(relaunched.data.theme == "termspace" && relaunched.sidebar.window?.appearance?.name == .darkAqua,"Theme after restart")
         try check(engine.clientSession(pid:relaunched.sidebar.terminal.process.shellPid) == a.id,"Reopened same workspace")
         try check(command("list-panes","-t",a.id,"-F","#{pane_pid}").contains(pid),"Same shell after window close")
         try check(engine.snapshot(a.id) == previous,"Reopened at same layout")

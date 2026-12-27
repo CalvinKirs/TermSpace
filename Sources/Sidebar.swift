@@ -187,8 +187,10 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
         line.boxType = .separator
         append(line)
         let options = make("options","gearshape","Settings and Help")
+        let theme = make("theme","paintpalette","Change Terminal Theme")
+        theme.dimensions(26,24)
         options.dimensions(24,24)
-        append(row([foot,NSView(),options]))
+        append(row([foot,NSView(),theme,options]))
         configurePanel()
         win.initialFirstResponder = nil
         if let screen = win.screen {
@@ -258,6 +260,26 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
             placeholder.centerYAnchor.constraint(equalTo:panel.centerYAnchor)
         ])
         terminal.isHidden = true
+    }
+    func apply(_ style:TerminalTheme) {
+        window?.appearance = NSAppearance(named:style.dark ? .darkAqua : .aqua)
+        window?.backgroundColor = style.background
+        terminal.installColors(style.palette)
+        terminal.nativeForegroundColor = style.foreground
+        terminal.nativeBackgroundColor = style.background
+        terminal.selectedTextBackgroundColor = style.selection
+        terminal.selectedTextForegroundColor = TerminalTheme.isDark(style.selection) ? .white : .black
+        terminal.caretColor = style.cursor
+        terminal.caretTextColor = style.background
+        if terminal.font != style.font { terminal.font = style.font }
+        terminal.minimumContrastRatio = 3
+        terminal.requestRedraw()
+        tools["theme"]?.toolTip = "Change Terminal Theme · " + style.name
+        for key in ["toggle","right","down","zoom","save"] {
+            tools[key]?.fill((style.dark ? NSColor.white : NSColor.black).withAlphaComponent(0.075),radius:7)
+        }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        rebuild()
     }
     func toggle() {
         hiddenList.toggle()

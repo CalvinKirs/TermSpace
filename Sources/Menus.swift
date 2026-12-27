@@ -24,6 +24,9 @@ extension App {
         for (title,action,key) in [("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a"),("Undo","undo:","z")] {
             edit.addItem(withTitle:title,action:Selector(action),keyEquivalent:key)
         }
+        let themes = NSMenuItem()
+        bar.addItem(themes)
+        themes.submenu = themeMenu
         NSApp.mainMenu = bar
     }
     @objc private func newSpace() { handle("+") }
@@ -31,7 +34,7 @@ extension App {
     @objc private func showSettings() { handle("options") }
     func options() {
         let cmd = popup.show([
-            ("toggle","Toggle Sidebar    ⌘B"),("larger","Increase Font Size    ⌘+"),("smaller","Decrease Font Size    ⌘−"),("normal","Reset Font Size    ⌘0"),
+            ("theme","Change Terminal Theme…"),("toggle","Toggle Sidebar    ⌘B"),("larger","Increase Font Size    ⌘+"),("smaller","Decrease Font Size    ⌘−"),("normal","Reset Font Size    ⌘0"),
             ("retry","Refresh Sessions"),("",""),("help","Help"),("quit","Quit TermSpace")
         ])
         switch cmd {

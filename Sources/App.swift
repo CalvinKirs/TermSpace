@@ -4,6 +4,11 @@ import SwiftTerm
 @MainActor final class App:NSObject, NSApplicationDelegate, LocalProcessTerminalViewDelegate, NSWindowDelegate {
     let sidebar = Sidebar()
     let popup = Popup()
+    let themeMenu = NSMenu(title:"Themes")
+    var profiles = ProfileSet()
+    var lastDark:Bool?
+    var currentFont = NSFont.monospacedSystemFont(ofSize:14,weight:.regular)
+    private var appearance: NSKeyValueObservation?
     let store:Store
     let engine:Engine
     var data = Library()
@@ -59,6 +64,10 @@ import SwiftTerm
             NSApp.terminate(nil)
             return
         }
+        refreshThemes(force:true)
+        appearance = NSApp.observe(\.effectiveAppearance,options:[.new]) { [weak self] _,_ in
+            DispatchQueue.main.async { self?.refreshThemes() }
+        }
         do { try engine.configureEmbedded() }
         catch { report(error) }
         refresh(force:true)
@@ -83,12 +92,16 @@ import SwiftTerm
         timer?.tolerance = 0.4
     }
 
+    func applicationDidBecomeActive(_ notification:Notification) {
+        if loaded && !shutdownRequested { refreshThemes() }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification:Notification) { shutdown() }
     func windowWillClose(_ notification:Notification) { shutdown() }
     func shutdown() {
         guard !shutdownRequested else { return }
         shutdownRequested = true
+        appearance?.invalidate()
         timer?.invalidate()
         if loaded { sync() }
         term.processDelegate = nil
@@ -177,13 +190,16 @@ import SwiftTerm
                     persist()
                     sidebar.display(data,sessions:live)
                 }
+            case "theme":
+                refreshThemes()
+                themeMenu.popUp(positioning:nil,at:NSEvent.mouseLocation,in:nil)
             case "options": options()
             case "more": if let id { try more(id) }
             case "search": sidebar.focusSearch()
             case "toggle": sidebar.toggle()
             case "smaller","larger","normal":
-                let size = op == "normal" ? 14 : min(30,max(10,term.font.pointSize + (op == "larger" ? 1 : -1)))
-                term.font = NSFont.monospacedSystemFont(ofSize:size,weight:.regular)
+                let size = op == "normal" ? currentFont.pointSize : min(30,max(10,term.font.pointSize + (op == "larger" ? 1 : -1)))
+                term.font = NSFontManager.shared.convert(currentFont,toSize:size)
                 sidebar.focus()
             default:
                 guard let current = sidebar.connected, pending == nil,
