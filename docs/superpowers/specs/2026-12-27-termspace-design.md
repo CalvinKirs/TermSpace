@@ -20,7 +20,7 @@ Open TermSpace on the Mac to see workspaces on the left and Terminal.app in an a
 
 ## Windows and permissions
 
-SwiftUI draws the sidebar and AppKit manages its window. Ask for macOS Automation access to Terminal when opening the first workspace. Use AppleScript `do script` only to launch a fixed local attach command in a new window. Verify ownership with window IDs, tab TTYs, and tmux clients. Ignore titles and never simulate input into existing shells. On sidebar restart, match sessions, client TTYs, and tabs again. Reuse a unique match or let the user choose among several windows. Create a window only after confirming there is no client. On a failed query or lost association, stop controlling the window and prompt for reconnection.
+Swift and AppKit draw the sidebar and manage its window. Ask for macOS Automation access to Terminal when opening the first workspace. Use AppleScript `do script` only to launch a fixed local attach command in a new window. Verify ownership with window IDs, tab TTYs, and tmux clients. Ignore titles and never simulate input into existing shells. On sidebar restart, match sessions, client TTYs, and tabs again. Reuse a unique match or let the user choose among several windows. Create a window only after confirming there is no client. On a failed query or lost association, stop controlling the window and prompt for reconnection.
 
 Reserve about 250 points on the left for new windows. Follow normal foreground Terminal windows as they move and resize. Keep the sidebar visible near screen edges, floating independently if necessary. Let other applications come forward. Keep reconnection available when Terminal is minimized or closed. Pause following in native full screen, on unmanaged tabs, or when ownership is uncertain. Offer **Dock Again**.
 
@@ -33,6 +33,12 @@ Keep Accessibility access optional. With permission, handle shortcuts only when 
 - Store workspace details, the last selection, the current layout, and pane directories in a private JSON file under `~/Library/Application Support/TermSpace`. Write changes atomically, sync periodically, and allow manual saves. Exclude terminal output, commands, credentials, and input history. On read failure, preserve the file and offer recovery instructions.
 - After a reboot or tmux shutdown, reopen a workspace from its latest layout and directories with a fresh shell in each pane. Running processes and unsaved edits cannot be restored. Fall back to the home directory with a warning for missing folders. If the layout cannot fit, offer one pane and protect the snapshot. Keep this protection across launches. Automatic sync and shutdown must preserve the snapshot until the user explicitly replaces it. SSH reconnection, cross-machine sync, and internal application state are outside the scope.
 
+## Memory and idle overhead
+
+- Share one AppKit sidebar process and one tmux server across workspaces. Cache only metadata and layouts. Query status on demand. Avoid duplicating terminal output, loading a browser engine, or taking live screenshots. Prefer system events for window switching. Poll less often when idle and suspend following in the background.
+- Limit scrollback to the most recent 2,000 lines per pane. Background tasks still consume memory after a window closes. Distinguish running and stopped workspaces in the sidebar.
+- Target at most 80 MiB of combined physical memory for the sidebar, dedicated tmux server and client, and resident helpers with one workspace and four idle shell panes. Verify this target by measurement. Report Terminal.app, shells, and their workloads separately.
+
 ## Acceptance tests
 
 1. Use temporary data and an isolated server. Verify that identically named workspaces operate independently and directories with spaces, Unicode characters, and quotes work.
@@ -40,3 +46,4 @@ Keep Accessibility access optional. With permission, handle shortcuts only when 
 3. Stop only the test server. Restore three panes and directories from a snapshot without replaying processes. Test missing folders, corrupt files, and missing dependencies. Check that single-pane fallback preserves recovery through automatic sync and restart.
 4. On an authorized desktop, test docking, switching, focus changes, shortcuts, and fallback after permission denial. Identify any untested cases.
 5. Split the window 7 to 3 horizontally, then divide the right column 1 to 2 vertically. Dragging the right divider must preserve the left pane's size. Zoom the lower right pane, save, and restore. Check divider positions and shell PIDs. Stop the test server and restore at the original and a larger size. Check split directions and allow at most one cell of rounding error per level.
+6. Test a release build with an empty sidebar, one pane, four panes, and four panes after repeated switches. After 60 seconds per scenario, record individual and total physical memory with macOS `footprint` or `vmmap`. Repeat after exceeding scrollback in all four panes. Compare with idle memory and check for sustained growth during switching. Explain any excess over the target.
