@@ -55,3 +55,7 @@ Measured on Apple Silicon running macOS 27.0.1 on December 27, 2026. Each scenar
 | After 6,500 lines per pane and switching panes | 51.0 | 6.58 | 57.58 |
 
 Workspace switches averaged about 54 ms on this machine, excluding final frame latency. The screenshot uses temporary workspaces and a short prompt. Prompts, font rendering, and output depend on local settings. The tests cover UTF-8 echo. Candidate window placement may vary with third-party input methods.
+
+## License
+
+TermSpace is licensed under the [Apache License 2.0](LICENSE). [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) uses the MIT license. The build copies both licenses into the app's `Contents/Resources` directory.
