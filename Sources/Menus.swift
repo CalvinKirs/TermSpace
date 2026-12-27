@@ -35,7 +35,7 @@ extension App {
         }
     }
     func options() {
-        let cmd = Popup().show([
+        let cmd = popup.show([
             ("keys",(data.shortcuts ? "Disable ":"Enable ")+"Terminal Shortcuts"),
             ("follow",following ? "Pause Window Following" : "Resume Window Following"),
             ("retry","Refresh Sessions"),("",""),("help","Help"),("quit","Quit TermSpace")
@@ -61,7 +61,7 @@ extension App {
         let item = data.items[i]
         var options = [("edit","Edit Name and Group…"),("star",item.favorite ? "Remove from Favorites":"Add to Favorites"),("open","Open or Reconnect")]
         if data.canRemove(id,live:live) { options += [("",""),("delete","Remove Workspace…")] }
-        switch Popup().show(options) {
+        switch popup.show(options) {
         case "edit":
             if let new = Editor().show(item) { data.items[i] = new }
         case "star": data.items[i].favorite.toggle()

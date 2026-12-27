@@ -9,6 +9,9 @@ struct Space: Codable, Equatable {
     var snapshot: Snapshot?
     var protected = false
     var canSync: Bool { !protected }
+    mutating func autoSave(_ value:Snapshot) {
+        if canSync { snapshot = value }
+    }
 }
 
 struct Library: Codable, Equatable {
@@ -34,6 +37,12 @@ struct Store {
             throw CocoaError(.fileReadCorruptFile)
         }
         return lib
+    }
+    func update(_ state:inout Library, _ modify:(inout Library) -> Void) throws {
+        var candidate = state
+        modify(&candidate)
+        try save(candidate)
+        state = candidate
     }
     func save(_ state:Library) throws {
         let fm = FileManager.default

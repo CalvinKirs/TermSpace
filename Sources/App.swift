@@ -4,6 +4,7 @@ final class App:NSObject, NSApplicationDelegate {
     let sidebar = Sidebar()
     let terminal = Terminal()
     let keys = Keys()
+    let popup = Popup()
     let store:Store
     let engine:Engine
     let testing:Bool
@@ -55,6 +56,19 @@ final class App:NSObject, NSApplicationDelegate {
             autoreleasepool { self?.tick() }
         }
         timer?.tolerance = 0.1
+        if !testing, CommandLine.arguments.contains("--open-home") {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let home = NSHomeDirectory()
+                let item = self.data.items.first(where:{$0.path == home && $0.name == "Home"}) ?? Space(name:"Home",path:home)
+                if !self.data.items.contains(where:{$0.id == item.id}) {
+                    self.data.items.append(item)
+                    self.persist()
+                    self.refresh(force:true)
+                }
+                self.handle("open",item.id)
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows flag:Bool) -> Bool {
@@ -87,16 +101,18 @@ final class App:NSObject, NSApplicationDelegate {
 
     func sync() {
         guard let live else { return }
-        var changed = false
+        var candidate = data
         for i in data.items.indices {
             let item = data.items[i]
             guard item.canSync, pendingLayout[item.id] == nil, live[item.id] != nil else { continue }
             if let snap = try? engine.snapshot(item.id), snap != item.snapshot {
-                data.items[i].snapshot = snap
-                changed = true
+                candidate.items[i].autoSave(snap)
             }
         }
-        if changed { persist() }
+        if candidate != data {
+            do { try store.update(&data) { $0 = candidate } }
+            catch { sidebar.message("Save failed · " + error.localizedDescription,error:true) }
+        }
     }
 
     private func tick() {
@@ -110,6 +126,10 @@ final class App:NSObject, NSApplicationDelegate {
               live.values.contains(where:{!$0.ttys.isEmpty}), let (tab,rect) = try? terminal.front(),
               let id = live.first(where:{ $0.value.ttys.contains(tab.tty) })?.key,
               data.items.contains(where:{ $0.id == id }) else { lastFrame = .zero; return }
+        if pairs[id] != tab || data.selected != id || rect != lastFrame {
+            guard let updated = try? engine.sessions()[id], updated.ttys.contains(tab.tty),
+                  updated.ttys.count == 1 || pairs[id] == tab else { return }
+        }
         if pairs[id] != tab {
             guard live[id]?.ttys.count == 1 else { return }
             pairs[id] = tab
@@ -198,29 +218,29 @@ final class App:NSObject, NSApplicationDelegate {
         let (left,right) = frames()
         var warnings = [String]()
         if info == nil {
+            pendingLayout[id] = nil
+            if item.snapshot != nil {
+                try store.update(&data) { $0.items[i].protected = true }
+            }
             let width = max(40,Int(right.width/8))
             let height = max(12,Int((right.height-34)/16))
             do {
                 warnings = try engine.create(id,path:item.path,snapshot:item.snapshot,width:width,height:height)
-                data.items[i].protected = false
                 pendingLayout[id] = item.snapshot
             } catch EngineError.layout {
                 guard ask("The layout needs a larger window","Open a single pane while keeping your saved layout.",buttons:["Open One Pane","Cancel"]) == 0 else { return }
-                data.items[i].protected = true
-                persist()
+                try store.update(&data) { $0.items[i].protected = true }
                 warnings = try engine.create(id,path:item.path,snapshot:nil,width:width,height:height)
             }
             info = try engine.sessions()[id]
         }
         guard let info else { throw TermFailure.stale }
-        data.selected = id
-        persist()
         let result = Pairing.resolve(info.ttys,tabs:info.ttys.isEmpty ? [] : try terminal.tabs())
         var existing:TermTab?
         switch result {
         case .unknown: throw TermFailure.stale
         case .choose(let tabs):
-            guard let chosen = Popup().show(tabs.map { ($0.tty,"Window \($0.window) · \($0.tty)") }) else { return }
+            guard let chosen = popup.show(tabs.map { ($0.tty,"Window \($0.window) · \($0.tty)") }) else { return }
             existing = tabs.first(where:{$0.tty == chosen})
             if existing == nil { return }
         case .found(let tab): existing = tab
@@ -237,6 +257,8 @@ final class App:NSObject, NSApplicationDelegate {
             opening.insert(id)
             waitForClient(id,tab,remaining:40)
         }
+        data.selected = id
+        persist()
         refresh()
         if !warnings.isEmpty { ask("Some folders are unavailable","Using the home folder instead.\n" + warnings.joined(separator:"\n")) }
     }
@@ -248,7 +270,12 @@ final class App:NSObject, NSApplicationDelegate {
             if self.live?[id]?.ttys.contains(tab.tty) == true {
                 self.opening.remove(id)
                 if let saved = self.pendingLayout.removeValue(forKey:id) {
-                    do { try self.engine.reflow(id,from:saved) }
+                    do {
+                        try self.engine.reflow(id,from:saved)
+                        if let index = self.data.items.firstIndex(where:{$0.id == id}) {
+                            try self.store.update(&self.data) { $0.items[index].protected = false }
+                        }
+                    }
                     catch {
                         if let i = self.data.items.firstIndex(where:{$0.id == id}) {
                             self.data.items[i].protected = true
@@ -277,9 +304,12 @@ final class App:NSObject, NSApplicationDelegate {
         pairs[id] = tab
         if op == "save" {
             if data.items[i].protected && ask("Replace saved layout?","Saving this single pane will overwrite the previous layout.",buttons:["Cancel","Replace"]) != 1 { return }
-            data.items[i].snapshot = try engine.snapshot(id)
-            data.items[i].protected = false
-            persist()
+            let saved = try engine.snapshot(id)
+            try store.update(&data) {
+                $0.items[i].snapshot = saved
+                $0.items[i].protected = false
+            }
+            pendingLayout[id] = nil
             sidebar.message("Layout saved")
         } else if op == "dock" {
             following = true

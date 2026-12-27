@@ -66,6 +66,7 @@ final class Popup:NSObject {
     var picked:String?
     @objc func pick(_ sender:NSMenuItem) { picked = sender.representedObject as? String }
     func show(_ options:[(String,String)]) -> String? {
+        picked = nil
         let menu = NSMenu()
         for (key,title) in options {
             if key.isEmpty { menu.addItem(.separator()); continue }
