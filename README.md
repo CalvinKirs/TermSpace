@@ -1,4 +1,4 @@
-# TermSpace 2.1.1
+# TermSpace 2.2
 
 TermSpace is a native macOS terminal that keeps local sessions running when you close the window. Switch workspaces in the sidebar, split any pane, and drag dividers to adjust the layout. The sidebar collapses, and the window supports full screen. SwiftTerm handles rendering and input. A dedicated tmux server manages processes and layouts. TermSpace runs without Accessibility access or permission to control Terminal.app.
 
@@ -19,7 +19,10 @@ TermSpace opens your home directory on first launch. Click **+** to choose anoth
 | Toggle the sidebar | ⌘B |
 | Increase, decrease, or reset font size | ⌘+, ⌘−, or ⌘0 |
 | Copy and paste | Shift-drag to select text, then use ⌘C or ⌘V |
+| Close one pane | Click **×** at the top right of that pane and confirm. This ends its shell and running tasks. |
 | Save the layout | ⌘S or the Save button in the toolbar |
+
+The sidebar shows a miniature of each workspace’s pane layout. The active map updates after splits and divider drags. Use the gear menu to switch between **Graphite** (default) and **Phosphor**. In Phosphor, the wireframe illustration leaves room for longer lists. The sidebar choice is saved separately from your terminal profile.
 
 Type `exit` to end a pane's shell. Closing the window or quitting TermSpace leaves background tasks running and using memory. Reopening the app reconnects to the last local session. After a Mac restart, TermSpace restores pane proportions and working directories with fresh shells. Running processes and unsaved edits cannot be recovered. If the window is too small, you can open a single pane and keep the saved layout until you choose to replace it.
 
@@ -46,7 +49,9 @@ After building, run `python3 Tests/Benchmark.py 4` for a four-pane benchmark. It
 
 ## Memory measurements
 
-Measured on Apple Silicon running macOS 27.0.1 on December 27, 2026. Each scenario used an isolated workspace and settled for 60 seconds. Values are steady-state physical memory in MiB. They exclude the four zsh processes (about 15.5 MiB combined) and other workloads. Peak usage may be higher.
+A short TermSpace 2.2 check with Graphite and four idle panes measured 65.05 MiB after five seconds (59.5 MiB for the app and 5.55 MiB for tmux). The four shells used another 16.8 MiB.
+
+The earlier baseline below was measured on Apple Silicon running macOS 27.0.1 on December 27, 2026. Each scenario used an isolated workspace and settled for 60 seconds. Values are steady-state physical memory in MiB. They exclude the four zsh processes (about 15.5 MiB combined) and other workloads. Peak usage may be higher.
 
 | Scenario | TermSpace | tmux server and client | Total |
 | --- | ---: | ---: | ---: |

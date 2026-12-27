@@ -15,6 +15,12 @@ import SwiftTerm
     var live:[String:LiveSession]?
     private var loaded = false
     private var busy = false
+    var confirmClose: (Bool) -> Bool = { last in
+        let title = last ? "Close the last pane?" : "Close this pane?"
+        let note = last ? "This ends the shell and its running tasks. The workspace will stay in the sidebar." :
+            "This ends the shell and its running tasks. Other panes will keep running."
+        return ask(title,note,buttons:["Cancel","Close Pane"]) == 1
+    }
     private var pending:String?
     private var queued:String?
     private var timer:Timer?
@@ -44,6 +50,7 @@ import SwiftTerm
         sidebar.onAction = { [weak self] in self?.handle($0,$1) }
         if !fixture { _ = sidebar.window?.setFrameAutosaveName("TermSpaceEmbedded") }
         sidebar.window?.delegate = self
+        sidebar.onClosePane = { [weak self] pane in self?.closePane(pane) }
         term.themeMenu = themeMenu
         term.processDelegate = self
         term.localCommand = { [weak self] in self?.handle($0) }
@@ -108,11 +115,20 @@ import SwiftTerm
         term.processDelegate = nil
         if term.process.running { term.terminate() }
     }
+    func windowDidEndLiveResize(_ notification:Notification) {
+        if !busy && !shutdownRequested { sync() }
+    }
     func windowDidBecomeKey(_ notification:Notification) {
         if !(sidebar.window?.firstResponder is NSTextView) { sidebar.focus() }
     }
     func sizeChanged(source:LocalProcessTerminalView,newCols:Int,newRows:Int) {
         sidebar.dimensionsChanged(newCols,newRows)
+        guard !shutdownRequested, sidebar.connected != nil else { return }
+        NSObject.cancelPreviousPerformRequests(withTarget:self,selector:#selector(syncSize),object:nil)
+        perform(#selector(syncSize),with:nil,afterDelay:0.12)
+    }
+    @objc private func syncSize() {
+        if !busy && !shutdownRequested && pending == nil { sync() }
     }
     func setTerminalTitle(source:LocalProcessTerminalView,title:String) {}
     func hostCurrentDirectoryUpdate(source:TerminalView,directory:String?) {}
@@ -158,13 +174,34 @@ import SwiftTerm
     }
     func sync() {
         guard let id = sidebar.connected, pending == nil, let i = data.items.firstIndex(where:{$0.id == id}),
-              data.items[i].canSync, live?[id] != nil else { return }
+              live?[id] != nil else { sidebar.clearPaneTargets(); return }
         do {
-            let snap = try engine.snapshot(id)
-            if data.items[i].snapshot != snap { try store.update(&data) { $0.items[i].autoSave(snap) } }
+            let view = try engine.inspect(id)
+            sidebar.updatePanes(view.panes,layout:view.layout,for:id)
+            if data.items[i].canSync && data.items[i].snapshot != view.layout {
+                try store.update(&data) { $0.items[i].autoSave(view.layout) }
+            }
         } catch {
+            sidebar.clearPaneTargets()
             sidebar.message("Unsaved · " + error.localizedDescription,error:true)
         }
+    }
+
+    private func closePane(_ pane:PaneTarget) {
+        guard !busy, !shutdownRequested, pending == nil, let id = sidebar.connected else { return }
+        busy = true
+        defer { busy = false; sidebar.focus() }
+        do {
+            guard try engine.clientSession(pid:pid) == id, try engine.inspect(id).panes.contains(pane) else {
+                refresh(); sync(); return
+            }
+            guard confirmClose(live?[id]?.count == 1), !shutdownRequested,
+                  try engine.clientSession(pid:pid) == id else { return }
+            try engine.close(pane,in:id)
+            sidebar.clearPaneTargets()
+            refresh(force:true)
+            sync()
+        } catch { refresh(); sync(); report(error) }
     }
 
     func handle(_ op:String, _ id:String? = nil) {
@@ -191,6 +228,10 @@ import SwiftTerm
                     persist()
                     sidebar.display(data,sessions:live)
                 }
+            case "sidebarStyle":
+                try store.update(&data) { $0.phosphorSidebar = $0.phosphorSidebar != true }
+                sidebar.display(data,sessions:live)
+                sidebar.focus()
             case "theme":
                 refreshThemes()
                 themeMenu.popUp(positioning:nil,at:NSEvent.mouseLocation,in:nil)

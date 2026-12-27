@@ -19,6 +19,11 @@ struct LiveSession {
     var ttys: [String] = []
 }
 
+struct PaneTarget: Equatable {
+    let id:Int, pid:Int, left:Int, top:Int, width:Int, height:Int
+    let zoomed:Bool
+}
+
 struct Engine {
     let socket: String
     let config: String
@@ -170,21 +175,38 @@ struct Engine {
         }
     }
 
-    func snapshot(_ id: String) throws -> Snapshot {
+    func snapshot(_ id:String) throws -> Snapshot { try inspect(id).layout }
+
+    // One tmux query supplies both the unzoomed layout and the visible hit targets.
+    func inspect(_ id:String) throws -> (layout:Snapshot, panes:[PaneTarget]) {
         let t = try target(id) + ":"
-        let raw = try run(["display-message", "-pt", t, "#{window_layout}", ";",
-                           "list-panes", "-t", t, "-F", "#{pane_id}\t#{pane_current_path}"])
-        var lines = raw.split(separator: "\n").makeIterator()
+        let format = "#{pane_id}\t#{pane_pid}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{window_zoomed_flag}\t#{pane_active}\t#{pane_current_path}"
+        let raw = try run(["display-message","-pt",t,"#{window_layout}",";",
+                           "list-panes","-t",t,"-F",format])
+        var lines = raw.split(separator:"\n").makeIterator()
         guard let layout = lines.next() else { throw EngineError.layout }
-        var paths = [Int: String]()
+        var paths = [Int:String]()
+        var panes = [PaneTarget]()
         while let line = lines.next() {
-            let parts = line.split(separator: "\t", maxSplits: 1)
-            guard parts.count == 2, let pane = Int(parts[0].dropFirst()), parts[1].first == "/" else {
+            let fields = line.split(separator:"\t",maxSplits:8,omittingEmptySubsequences:false)
+            guard fields.count == 9, fields[0].first == "%", let pane = Int(fields[0].dropFirst()),
+                  let pid = Int(fields[1]), let left = Int(fields[2]), let top = Int(fields[3]),
+                  let width = Int(fields[4]), let height = Int(fields[5]), fields[8].first == "/" else {
                 throw EngineError.failed("Could not read pane directories. Try again.")
             }
-            paths[pane] = String(parts[1])
+            paths[pane] = String(fields[8])
+            let zoomed = fields[6] == "1"
+            if !zoomed || fields[7] == "1" {
+                panes.append(PaneTarget(id:pane,pid:pid,left:left,top:top,width:width,height:height,zoomed:zoomed))
+            }
         }
-        return try Snapshot.parse(layout, paths: paths)
+        return (try Snapshot.parse(layout,paths:paths),panes)
+    }
+
+    func close(_ pane:PaneTarget, in id:String) throws {
+        // Recheck after the confirmation dialog. Never target the focused pane implicitly.
+        guard try inspect(id).panes.contains(pane) else { throw EngineError.invalid }
+        try run(["kill-pane","-t","%\(pane.id)"])
     }
 
     // The first real client may have a different size than the detached window.

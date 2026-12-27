@@ -21,6 +21,7 @@ struct Library: Codable, Equatable {
     var collapsed = Set<String>()
     var shortcuts = false
     var theme: String?
+    var phosphorSidebar: Bool?
     func canRemove(_ id:String, live:[String:LiveSession]?) -> Bool {
         guard let live else { return false }
         return live[id] == nil && items.contains { $0.id == id }

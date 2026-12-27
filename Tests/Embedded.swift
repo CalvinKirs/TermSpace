@@ -120,6 +120,21 @@ import SwiftTerm
             }
             wait(0.02)
         }
+        func targetsVisible(_ count:Int) -> Bool {
+            let buttons = ui.sidebar.paneButtons
+            guard buttons.count == count else { return false }
+            return buttons.allSatisfy { button in
+                let center = button.convert(NSPoint(x:button.bounds.midX,y:button.bounds.midY),to:nil)
+                return !button.isHidden && win.contentView?.hitTest(center) === button
+            }
+        }
+        try check(targetsVisible(3),"Three clickable pane controls")
+        let originalTheme = ui.data.theme
+        for green in [true,false,true] {
+            ui.handle("sidebarStyle")
+            try check(store.load().phosphorSidebar == green && ui.data.theme == originalTheme,"Sidebar style saved independently")
+            try check(targetsVisible(3) && term.frame.width == w,"Sidebar style preserves pane geometry")
+        }
         let x0=CGFloat(Int(command("list-panes","-F","#{pane_width}").components(separatedBy:"\n")[0])!)
         let cw = term.frame.width / CGFloat(term.terminalDimensions.cols)
         let edge = (x0+0.3)*cw
@@ -134,6 +149,7 @@ import SwiftTerm
                 mouse(.leftMouseUp,x:70,y:120,clicks:click)
             }
             try check(engine.sessions()[a.id]?.zoomed == zoom,"Double click zoom = \(zoom)")
+            try check(targetsVisible(zoom ? 1 : 3),"Close buttons follow zoom")
         }
         let panes=command("list-panes","-F","#{pane_height}").components(separatedBy:"\n")
         let ch=term.frame.height/CGFloat(term.terminalDimensions.rows)
@@ -225,6 +241,36 @@ import SwiftTerm
         try check(engine.clientSession(pid:relaunched.sidebar.terminal.process.shellPid) == a.id,"Reopened same workspace")
         try check(command("list-panes","-t",a.id,"-F","#{pane_pid}").contains(pid),"Same shell after window close")
         try check(engine.snapshot(a.id) == previous,"Reopened at same layout")
+        try check(relaunched.data.phosphorSidebar == true,"Sidebar choice survives restart")
+        let panel = relaunched.sidebar
+        try check(panel.paneButtons.count == 3,"Controls after restart")
+        let before = command("list-panes","-t",a.id,"-F","#{pane_pid}").components(separatedBy:"\n")
+        let active = command("display-message","-pt",a.id+":","#{pane_pid}")
+        let close = panel.paneButtons.first { String($0.pane.pid) != active }!
+        var prompted = false
+        relaunched.confirmClose = { last in precondition(!last); prompted = true; return false }
+        close.performClick(nil)
+        try check(engine.sessions()[a.id]?.count == 3 && prompted,"Cancel keeps all panes")
+        relaunched.confirmClose = { _ in true }
+        close.performClick(nil)
+        let survivors = before.filter { $0 != String(close.pane.pid) }
+        try check(command("list-panes","-t",a.id,"-F","#{pane_pid}").components(separatedBy:"\n") == survivors,"Close only the inactive target")
+        try check(panel.paneButtons.count == 2,"Remaining controls reflow")
+        do {
+            try engine.close(close.pane,in:a.id)
+            fatalError("Stale pane accepted")
+        } catch EngineError.invalid {}
+        relaunched.handle("open",b.id)
+        try check(panel.connected == b.id && panel.paneButtons.count == 1,"Single pane has a control")
+        var warned = false
+        relaunched.confirmClose = { last in warned = last; return last }
+        panel.paneButtons.first!.performClick(nil)
+        try check(engine.sessions()[b.id] == nil && warned && panel.connected == nil,"Last pane ends only this session")
+        try check(store.load().items.count == 2 && panel.paneButtons.isEmpty,"Workspace retained with no stale controls")
+        relaunched.handle("open",a.id)
+        try check(panel.connected == a.id && panel.paneButtons.count == 2,"Other session remains available")
+        relaunched.handle("open",b.id)
+        try check(panel.connected == b.id && panel.paneButtons.count == 1,"Reopen the previously closed workspace")
         print("Embedded terminal tests complete")
     }
 }
