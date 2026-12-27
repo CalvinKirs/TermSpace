@@ -1,4 +1,4 @@
-# TermSpace 2.1
+# TermSpace 2.1.1
 
 TermSpace is a native macOS terminal that keeps local sessions running when you close the window. Switch workspaces in the sidebar, split any pane, and drag dividers to adjust the layout. The sidebar collapses, and the window supports full screen. SwiftTerm handles rendering and input. A dedicated tmux server manages processes and layouts. TermSpace runs without Accessibility access or permission to control Terminal.app.
 
@@ -25,7 +25,7 @@ Type `exit` to end a pane's shell. Closing the window or quitting TermSpace leav
 
 ## Themes
 
-Use the **Themes** menu or the palette button in the sidebar. **Follow Terminal Default** checks the default Terminal.app profile when TermSpace opens or becomes active. Pick a specific profile to pin it, or choose **TermSpace Dark** for the original colors. The selection applies to all workspaces and persists across launches. After adding or editing profiles, choose **Reload Terminal Themes**.
+Right-click or Control-click in the terminal to pick a theme. Option-click with the secondary mouse button to open the tmux menu. You can also use the **Themes** menu or the palette button in the sidebar. **Follow Terminal Default** checks the default Terminal.app profile when TermSpace opens or becomes active. Pick a specific profile to pin it, or choose **TermSpace Dark** for the original colors. The selection applies to all workspaces and persists across launches. After adding or editing profiles, choose **Reload Terminal Themes**.
 
 TermSpace reads profile names, fonts, foreground, background, cursor and selection colors, and the 16 ANSI colors. Terminal.app settings stay unchanged. Basic follows the system appearance when its colors are unspecified. Missing fonts fall back to the system monospaced font at the same size. Backgrounds are opaque. Background images, blur, startup commands, and key mappings are ignored. Changing font size adjusts the terminal grid. Press ⌘0 to reset the size for the current theme.
 

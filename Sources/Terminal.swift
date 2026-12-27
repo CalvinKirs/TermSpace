@@ -5,6 +5,9 @@ final class Console: LocalProcessTerminalView {
     static let paper = NSColor(srgbRed:0.067,green:0.079,blue:0.099,alpha:1)
     var afterInteraction: (() -> Void)?
     var localCommand: ((String) -> Void)?
+    weak var themeMenu:NSMenu?
+    private var forwardRightClick = false
+    private var controlClick = false
     init() {
         super.init(frame:NSRect(x:0,y:0,width:780,height:570),font:NSFont.monospacedSystemFont(ofSize:14,weight:.regular),
                    options:TerminalOptions(scrollback:100))
@@ -16,11 +19,59 @@ final class Console: LocalProcessTerminalView {
     }
     @available(*,unavailable) required init?(coder:NSCoder) { fatalError() }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
+    override func menu(for event:NSEvent) -> NSMenu? {
+        guard let themeMenu, !event.modifierFlags.contains(.option) else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(.sectionHeader(title:"Terminal Themes"))
+        for item in themeMenu.items {
+            if let copy = item.copy() as? NSMenuItem { menu.addItem(copy) }
+        }
+        menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title:"Active Pane"))
+        let copyItem = menu.addItem(withTitle:"Copy",action:#selector(copy(_:)),keyEquivalent:"c")
+        copyItem.target = self
+        copyItem.isEnabled = selectionActive
+        menu.addItem(withTitle:"Paste",action:#selector(paste(_:)),keyEquivalent:"v").target = self
+        for (label,op) in [("Split Right","right"),("Split Down","down")] {
+            let item = menu.addItem(withTitle:label,action:#selector(split(_:)),keyEquivalent:"d")
+            item.target = self
+            item.representedObject = op
+            item.keyEquivalentModifierMask = op == "right" ? [.command] : [.command,.shift]
+        }
+        return menu
+    }
+    @objc private func split(_ sender:NSMenuItem) {
+        if let op = sender.representedObject as? String { localCommand?(op) }
+    }
+    private func showMenu(_ event:NSEvent) {
+        window?.makeFirstResponder(self)
+        if let menu = menu(for:event) { NSMenu.popUpContextMenu(menu,with:event,for:self) }
+    }
+    // SwiftTerm normally forwards all three mouse phases to tmux.
+    override func rightMouseDown(with event:NSEvent) {
+        forwardRightClick = event.modifierFlags.contains(.option)
+        if forwardRightClick { super.rightMouseDown(with:event) }
+        else { showMenu(event) }
+    }
+    override func rightMouseDragged(with event:NSEvent) {
+        if forwardRightClick { super.rightMouseDragged(with:event) }
+    }
+    override func rightMouseUp(with event:NSEvent) {
+        if forwardRightClick { super.rightMouseUp(with:event) }
+        forwardRightClick = false
+    }
     override func mouseDown(with event:NSEvent) {
+        controlClick = event.modifierFlags.intersection([.control,.option,.shift,.command]) == .control
+        if controlClick { showMenu(event); return }
         window?.makeFirstResponder(self)
         super.mouseDown(with:event)
     }
+    override func mouseDragged(with event:NSEvent) {
+        if !controlClick { super.mouseDragged(with:event) }
+    }
     override func mouseUp(with event:NSEvent) {
+        if controlClick { controlClick = false; return }
         super.mouseUp(with:event)
         afterInteraction?()
     }

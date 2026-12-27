@@ -44,6 +44,7 @@ import SwiftTerm
         sidebar.onAction = { [weak self] in self?.handle($0,$1) }
         if !fixture { _ = sidebar.window?.setFrameAutosaveName("TermSpaceEmbedded") }
         sidebar.window?.delegate = self
+        term.themeMenu = themeMenu
         term.processDelegate = self
         term.localCommand = { [weak self] in self?.handle($0) }
         term.afterInteraction = { [weak self] in

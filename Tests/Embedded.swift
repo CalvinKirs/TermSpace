@@ -149,10 +149,40 @@ import SwiftTerm
         let original = ui.profiles.defaultName
         print("Terminal profiles",ui.profiles.names.count,original)
         precondition(ui.themeMenu.items.contains(where:{$0.state == .on && $0.title.contains(original)}))
+        func clickEvent(_ kind:NSEvent.EventType, _ flags:NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.mouseEvent(with:kind,location:term.convert(NSPoint(x:85,y:145),to:nil),
+                modifierFlags:flags,timestamp:ProcessInfo.processInfo.systemUptime,
+                windowNumber:win.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+        }
+        let event = clickEvent(.rightMouseDown)
+        precondition(term.menu(for:clickEvent(.rightMouseDown,.option)) == nil)
+        @MainActor final class TrackedMenu { var value:NSMenu? }
+        for click in [event,clickEvent(.leftMouseDown,.control)] {
+            let tracked = TrackedMenu()
+            let observer = NotificationCenter.default.addObserver(forName:NSMenu.didBeginTrackingNotification,
+                object:nil,queue:.main) { note in
+                MainActor.assumeIsolated {
+                    guard let menu = note.object as? NSMenu, menu.item(at:0)?.title == "Terminal Themes" else { return }
+                    tracked.value = menu
+                    RunLoop.main.perform(inModes:[.eventTracking]) { menu.cancelTracking() }
+                }
+            }
+            win.sendEvent(click)
+            NotificationCenter.default.removeObserver(observer)
+            guard let menu = tracked.value else { throw NSError(domain:"Context menu did not open",code:1) }
+            precondition(menu.items.filter { ($0.representedObject as? String)?.hasPrefix("terminal:") == true }.count == ui.profiles.names.count)
+            precondition(menu.items.filter { $0.state == .on }.count == 1)
+            precondition(["Copy","Paste","Split Right","Split Down"].allSatisfy { menu.item(withTitle:$0) != nil })
+            print("PASS Context menu tracking",click.type.rawValue)
+        }
         for name in ui.profiles.names {
             let key = "terminal:"+name
-            let choice = ui.themeMenu.items.first(where:{$0.representedObject as? String == key})!
-            ui.themeMenu.performActionForItem(at:ui.themeMenu.index(of:choice))
+            let menu = term.menu(for:event)!
+            let choice = menu.items.first(where:{$0.representedObject as? String == key})!
+            precondition(choice.image != nil && choice.isEnabled && choice.submenu == nil)
+            menu.performActionForItem(at:menu.index(of:choice))
+            precondition(term.menu(for:event)?.items.first(where:{$0.state == .on})?.representedObject as? String == key)
+            precondition(ui.themeMenu.items.first(where:{$0.state == .on})?.representedObject as? String == key)
             wait(0.08)
             let style = ui.profiles.resolve(key,dark:false)
             try check(store.load().theme == key,"Saved "+name)
