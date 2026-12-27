@@ -2,9 +2,15 @@
 
 A native macOS terminal for local workspaces. Split a shell into panes, drag the dividers, and close the window without stopping your work. When you reopen TermSpace, it reconnects to your last session.
 
-![TermSpace 2.4.1 with the Graphite sidebar and three terminal panes](docs/TermSpace.png)
+![TermSpace 2.5.0 with the Graphite sidebar and three terminal panes](docs/TermSpace.png)
 
 **Pane names** · Right-click any pane and choose **Rename Pane…**, or press **⇧⌘R** to rename the active pane. Click its name beside **×** to edit it again. Save an empty name to remove the label. Hold **Shift** to temporarily hide pane labels and close buttons while reading or selecting text. Pane names are saved with the layout and stay separate from workspace names.
+
+## Install on Apple Silicon
+
+[Download TermSpace 2.5.0 for macOS](https://github.com/CalvinKirs/TermSpace/releases/download/v2.5.0/TermSpace-2.5.0-macOS-arm64.zip) · [Release notes and checksum](https://github.com/CalvinKirs/TermSpace/releases/tag/v2.5.0)
+
+Requires macOS 14 or later and tmux. Run `brew install tmux`, unzip the download, and move TermSpace.app to Applications. The binary is ad hoc signed and has not been notarized by Apple. If macOS blocks it, you can build from source below.
 
 ## Build and run
 
@@ -46,7 +52,7 @@ You can also type `exit` to end a shell. If a saved layout is too large for the 
 
 **Graphite** is the default sidebar. Three [pixel cats](docs/PixelCats.gif) chase a spark below the workspace list. Click one to make it roll, or choose **Hide Pixel Cats** from the gear menu. The cats yield to a long list and stay still when macOS Reduce Motion is on.
 
-To try **Phosphor**, open the gear menu at the bottom of the sidebar and choose **Use Phosphor Sidebar**. Choose **Use Graphite Sidebar** to switch back. The sidebar choice persists across launches and leaves the terminal profile unchanged.
+**Phosphor** adds [animated code rain](docs/CodeRain.gif) behind a wireframe landscape. To switch, open the gear menu at the bottom of the sidebar and choose **Use Phosphor Sidebar**. Choose **Use Graphite Sidebar** to switch back. The sidebar choice persists across launches and leaves the terminal profile unchanged. Both animations pause when the window is fully obscured, the sidebar is collapsed, or the workspace list needs the space.
 
 ![The same three-pane workspace with the Phosphor sidebar](docs/Phosphor.png)
 
@@ -84,15 +90,16 @@ TermSpace reads fonts, foreground, background, cursor and selection colors, and 
 
 Run `./test.sh` in a macOS desktop session. The suite opens a temporary AppKit window and uses isolated tmux servers. Leave the test window untouched while it checks keyboard and mouse input, nested splits, sidebar switching, targeted pane closure, and session recovery.
 
-The following measurements are from TermSpace 2.2 with Graphite on Apple Silicon. Each sample used a five-second settling period. The totals include the app, tmux server, and client. The four shells used about 17 MiB more. These are snapshots of physical memory on one Mac. Peak usage and workloads will vary.
+The following measurements are from the TermSpace 2.5.0 release on Apple Silicon. Each sample used a five-second settling period. The totals include the app, tmux server, and client. The four shells used another 13–16 MiB. These are snapshots of physical memory on one Mac. Peak usage and workloads will vary.
 
 | Scenario | App (MiB) | tmux (MiB) | Total (MiB) |
 | --- | ---: | ---: | ---: |
-| Four idle panes | 59.50 | 5.55 | 65.05 |
-| After 30 round trips between two sessions | 60.00 | 5.52 | 65.52 |
-| After 6,500 lines per pane and 60 pane switches | 60.20 | 6.75 | 66.95 |
+| Four idle panes, Graphite | 60.20 | 5.60 | 65.80 |
+| Four idle panes, Phosphor | 72.80 | 5.54 | 78.34 |
+| Graphite after 30 round trips between two sessions | 57.90 | 5.53 | 63.43 |
+| Graphite after 6,500 lines per pane and 60 pane switches | 58.80 | 6.84 | 65.64 |
 
-To repeat the short run after building, use `SETTLE=5 python3 Tests/Benchmark.py 4`. Omit `SETTLE=5` for the default 60-second settling period. The script reads each process’s physical footprint with `vmmap`.
+To repeat the short run after building, use `SETTLE=5 python3 Tests/Benchmark.py 4`. Add `PHOSPHOR=1` to measure the green sidebar. Omit `SETTLE=5` for the default 60-second settling period. The script reads each process’s physical footprint with `vmmap`.
 
 ## License
 

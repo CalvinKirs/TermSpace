@@ -127,6 +127,8 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     let search = NSSearchField()
     private let bg = SidebarLandscape()
     let cats = PixelCats()
+    let rain = CodeRain()
+    private let landscape = PhosphorLandscape()
     private let brand = SpaceMark()
     private let name = label("TermSpace",size:16,weight:.semibold,color:.ink(0xf1f2f4))
     private let indicator = NSImageView()
@@ -199,6 +201,10 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
         body.alignment = .leading
         body.spacing = 14
         body.translatesAutoresizingMaskIntoConstraints = false
+        landscape.wantsLayer = true
+        landscape.isHidden = true
+        bg.addSubview(rain)
+        bg.addSubview(landscape)
         bg.addSubview(body)
         bg.addSubview(cats)
         NSLayoutConstraint.activate([
@@ -395,11 +401,18 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     }
     @objc private func fitLandscape() {
         let free = max(0,scroll.bounds.height-list.bounds.height)
-        bg.sceneHeight = free
-        cats.isHidden = green || hiddenList || state.hideCats == true || free < 112
-        if !cats.isHidden {
-            let bottom = scroll.convert(scroll.bounds,to:bg).minY
-            cats.frame = NSRect(x:0,y:ceil(bottom),width:226,height:min(178,floor(free)-8))
+        let hidden = hiddenList || free < 112
+        cats.isHidden = hidden || green || state.hideCats == true
+        rain.isHidden = hidden || !green
+        landscape.isHidden = rain.isHidden
+        guard !hidden else { return }
+        let bottom = ceil(scroll.convert(scroll.bounds,to:bg).minY)
+        let space = floor(free)-8
+        if green {
+            landscape.frame = NSRect(x:0,y:bottom,width:226,height:min(330,space))
+            rain.frame = NSRect(x:0,y:bottom+landscape.horizon,width:226,height:space-landscape.horizon)
+        } else {
+            cats.frame = NSRect(x:0,y:bottom,width:226,height:min(178,space))
         }
     }
     private func showControls() {

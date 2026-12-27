@@ -1,55 +1,12 @@
 import AppKit
 
 // All three cats follow one trail, spaced by sixteen four-point steps.
-final class PixelCats: NSView {
-    private var timer: Timer?
-    private(set) var tick = 0
+final class PixelCats: SidebarAnimation {
     private(set) var rolls = [-20,-20,-20]
-    var running: Bool { timer != nil }
-    private var reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
-    override init(frame: NSRect) {
-        super.init(frame:frame)
-        wantsLayer = true
-        isHidden = true
-        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(updateTimer),
-            name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
-    }
-    required init?(coder:NSCoder) { fatalError() }
-    deinit { timer?.invalidate() }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        let center = NotificationCenter.default
-        center.removeObserver(self,name:NSWindow.didChangeOcclusionStateNotification,object:nil)
-        if let window {
-            center.addObserver(self,selector:#selector(updateTimer),
-                name:NSWindow.didChangeOcclusionStateNotification,object:window)
-        }
-        updateTimer()
-    }
-    override func viewDidHide() { super.viewDidHide(); updateTimer() }
-    override func viewDidUnhide() { super.viewDidUnhide(); updateTimer() }
-
-    @objc private func updateTimer() {
-        reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        guard !isHiddenOrHasHiddenAncestor, window?.occlusionState.contains(.visible) == true, !reduced else {
-            timer?.invalidate()
-            timer = nil
-            needsDisplay = true
-            return
-        }
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval:0.1,repeats:true) { [weak self] _ in
-            self?.advance()
-        }
-        timer?.tolerance = 0.02
-    }
-
-    func advance() {
-        tick += 1
+    override func advance() {
+        super.advance()
         if tick % 48 == 0 { rolls[(tick / 48 - 1) % 3] = tick }
-        needsDisplay = true
     }
 
     // Walk around the perimeter of the space left by the list, turning on the grid.

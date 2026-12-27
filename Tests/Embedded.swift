@@ -86,6 +86,8 @@ import SwiftTerm
         try check(term.visibleRowsText(0..<term.terminalDimensions.rows).joined().contains("UTF-8 🚀 2468"),"UTF-8 shell round trip")
         let w = term.frame.width
         let cats = ui.sidebar.cats
+        let rain = ui.sidebar.rain
+        try check(rain.isHidden && !rain.running,"New workspaces default to Graphite without rain")
         try check(!cats.isHidden && cats.frame.height >= 104,"Graphite has space for the cats")
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let point = cats.convert(cats.centers[1],to:nil)
@@ -156,10 +158,37 @@ import SwiftTerm
         let originalTheme = ui.data.theme
         for green in [true,false,true] {
             ui.handle("sidebarStyle")
+            try check(rain.isHidden != green && (green || !rain.running),"Rain only plays on Phosphor")
             try check(cats.isHidden == green && (!green || !cats.running),"Cats only play on Graphite")
             try check(store.load().phosphorSidebar == green && ui.data.theme == originalTheme,"Sidebar style saved independently")
             try check(targetsVisible(3) && term.frame.width == w,"Sidebar style preserves pane geometry")
         }
+        try check(rain.bounds.height > 0 && rain.hitTest(.zero) == nil,"Rain leaves mouse input alone")
+        func rainFrame() -> Data? {
+            guard let rep = rain.bitmapImageRepForCachingDisplay(in:rain.bounds) else { return nil }
+            rain.cacheDisplay(in:rain.bounds,to:rep)
+            return rep.representation(using:.png,properties:[:])
+        }
+        let firstFrame = rainFrame()
+        for _ in 0..<5 { rain.advance() }
+        let nextFrame = rainFrame()
+        try check(firstFrame != nil && nextFrame != nil && firstFrame != nextFrame,"Phosphor renders distinct rain frames")
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            try check(!rain.running,"Reduce Motion pauses rain")
+        } else if win.occlusionState.contains(.visible) {
+            let start = rain.tick
+            try check(rain.tick > start,"Visible Phosphor advances")
+        }
+        ui.handle("toggle")
+        try check(!rain.running && rain.isHidden,"Collapsed sidebar pauses rain")
+        ui.handle("toggle")
+        try check(!rain.isHidden && term.frame.width == w,"Phosphor returns after expanding")
+        crowded.phosphorSidebar = true
+        ui.sidebar.display(crowded,sessions:ui.live)
+        try check(rain.isHidden && !rain.running,"Rain yields to a crowded list")
+        ui.sidebar.display(ui.data,sessions:ui.live)
+        try check(!rain.isHidden && targetsVisible(3),"Rain resumes without covering pane controls")
+        wait(0.35)
         let x0=CGFloat(Int(command("list-panes","-F","#{pane_width}").components(separatedBy:"\n")[0])!)
         let cw = term.frame.width / CGFloat(term.terminalDimensions.cols)
         let edge = (x0+0.3)*cw

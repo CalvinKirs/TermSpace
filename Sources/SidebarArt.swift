@@ -9,13 +9,8 @@ private func line(_ a:NSPoint, _ b:NSPoint, _ color:NSColor, _ width:CGFloat = 1
     p.stroke()
 }
 
-// A static vector scene. Its height comes from the unused portion of the
-// sidebar, so the artwork yields to the workspace list without scrolling.
 final class SidebarLandscape:NSView {
     var green = false { didSet { needsDisplay = true } }
-    var sceneHeight:CGFloat = 0 {
-        didSet { if oldValue != sceneHeight { needsDisplay = true } }
-    }
     override func draw(_ dirtyRect:NSRect) {
         guard green else {
             NSColor.ink(0x1b1c1e).setFill()
@@ -26,27 +21,47 @@ final class SidebarLandscape:NSView {
         let base = NSColor.ink(0x060e0e)
         base.setFill()
         bounds.fill()
-        NSColor.ink(0x63ffd1,0.075).setFill()
+        var grid = [CGRect]()
         for x in stride(from:8,to:Int(bounds.width),by:14) {
             for y in stride(from:58,to:Int(bounds.height),by:14) {
-                NSRect(x:x,y:y,width:1,height:1).fill()
+                grid.append(NSRect(x:x,y:y,width:1,height:1))
             }
         }
-        let h = min(sceneHeight,330)
-        guard h >= 112 else { return }
+        NSColor.ink(0x63ffd1,0.075).setFill()
+        NSGraphicsContext.current?.cgContext.fill(grid)
+    }
+}
+
+// The static foreground has its own backing layer. Falling glyphs behind
+// the sun and terrain can refresh without rebuilding the landscape mesh.
+final class PhosphorLandscape: NSView {
+    var horizon: CGFloat { min(100, bounds.height*0.40) }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect:NSRect) {
+        // Flatten the terrain once per size so the window does not have to
+        // retain thousands of vector segments for the static foreground.
+        guard !bounds.isEmpty, let destination = NSGraphicsContext.current?.cgContext else { return }
+        let scale = window?.backingScaleFactor ?? 2
+        guard let bitmap = CGContext(data:nil,width:Int(bounds.width*scale),height:Int(bounds.height*scale),
+            bitsPerComponent:8,bytesPerRow:0,space:CGColorSpace(name:CGColorSpace.sRGB)!,
+            bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return paint() }
+        bitmap.scaleBy(x:scale,y:scale)
         NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        let t = NSAffineTransform()
-        t.translateX(by:0,yBy:54)
-        t.concat()
-        let area = NSRect(x:0,y:0,width:bounds.width,height:h)
-        NSBezierPath(rect:area).addClip()
-        let horizon = min(100,h*0.40)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext:bitmap,flipped:false)
+        paint()
+        NSGraphicsContext.restoreGraphicsState()
+        if let frame = bitmap.makeImage() { destination.draw(frame,in:bounds) }
+    }
+
+    private func paint() {
+        let h = bounds.height
+        guard h > 0 else { return }
+        let base = NSColor.ink(0x060e0e)
         let center = NSPoint(x:bounds.midX,y:horizon+min(h*0.12,33))
         let radius = min(39,h*0.17)
         let glow = NSGradient(starting:.ink(0x00ef7d,0.26),ending:.ink(0x00dc91,0))!
         glow.draw(fromCenter:center,radius:1,toCenter:center,radius:radius*3.1,options:[])
-        drawCode(height:h,above:horizon)
         // Horizontal scan lines get wider toward the horizon.
         NSGraphicsContext.saveGraphicsState()
         let disc = NSRect(x:center.x-radius,y:center.y-radius,width:2*radius,height:2*radius)
@@ -60,24 +75,6 @@ final class SidebarLandscape:NSView {
         NSGraphicsContext.restoreGraphicsState()
         drawTerrain(horizon:horizon)
         NSGradient(starting:base,ending:base.withAlphaComponent(0))!.draw(in:NSRect(x:0,y:0,width:bounds.width,height:25),angle:90)
-    }
-    private func drawCode(height:CGFloat,above horizon:CGFloat) {
-        let alphabet = Array("0123456789ABCDEF<>/+-")
-        let font = NSFont.monospacedSystemFont(ofSize:8,weight:.medium)
-        for col in 0..<19 {
-            let x = CGFloat(5+col*12)
-            let length = 3 + (col*7)%10
-            let y = horizon+(height-horizon)*CGFloat((col*31+9)%17)/20
-            for row in 0..<length {
-                let pos = y + CGFloat(row)*10
-                let fade = min(1,(height-10-pos)/50)
-                guard fade > 0 else { continue }
-                let value = String(alphabet[(col*17+row*11+col*row)%alphabet.count])
-                let alpha = row == 0 ? 0.67 : 0.31*(1-CGFloat(row)/CGFloat(length))
-                (value as NSString).draw(at:.init(x:x,y:pos),withAttributes:[
-                    .font:font,.foregroundColor:NSColor.ink(0x45ffae,alpha*fade)])
-            }
-        }
     }
     private func drawTerrain(horizon:CGFloat) {
         let w = bounds.width

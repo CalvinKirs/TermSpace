@@ -23,7 +23,8 @@ def bench(count):
             mux('new-session','-d','-s',space,'-x','155','-y','42','-c',str(folder))
             for i in range(count-1):
                 mux('split-window','-h' if not i%2 else '-v','-c',str(folder))
-            (folder/'spaces.json').write_text(json.dumps(dict(items=[dict(id=space,name='Local Workspace',path=str(folder),favorite=False,protected=False,group='')],selected=space,collapsed=[],shortcuts=False)))
+            (folder/'spaces.json').write_text(json.dumps(dict(items=[dict(id=space,name='Local Workspace',path=str(folder),favorite=False,protected=False,group='')],selected=space,collapsed=[],shortcuts=False,
+                phosphorSidebar=os.getenv('PHOSPHOR')=='1')))
         process=sp.Popen([str(app),'--benchmark',token])
         def settle(n):
             end=time.monotonic()+n
