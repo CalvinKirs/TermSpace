@@ -11,6 +11,13 @@ Open TermSpace on the Mac to see workspaces on the left and Terminal.app in an a
 - Offer **Split Right**, **Split Down**, **Toggle Zoom**, and **Save Layout** in the sidebar footer. New panes inherit the active directory. Support click selection and draggable dividers. Return focus to Terminal after each action.
 - Keep local tasks running when the user closes a window or quits the sidebar. Typing `exit` ends that shell. Only allow removal of stopped workspaces after confirmation. Keep directories and files intact.
 
+## Splitting and resizing panes
+
+- Click a pane to split it repeatedly along either axis. Allow mixed directions and unequal sizes while keeping other areas in place. For example, give the left pane 70% of the width and divide the right column into a short top pane and a taller bottom pane.
+- Drag horizontal or vertical dividers inside the terminal to resize adjacent regions in real time. Resize nested panes within those regions. Align tiled panes to rows and columns without overlap. If space runs out, preserve the layout and suggest enlarging the window or moving a divider.
+- Zoom the active pane to fill the terminal while the other tasks keep running. Toggle again to restore the layout. Saving while zoomed preserves the original pane tree and proportions. Restore the tree before splitting a zoomed pane.
+- Record the split direction, relative sizes, and directories at each level. Restore the original layout at the same size. At other sizes, distribute rows and columns proportionally while reserving space for borders and minimum pane sizes.
+
 ## Windows and permissions
 
 SwiftUI draws the sidebar and AppKit manages its window. Ask for macOS Automation access to Terminal when opening the first workspace. Use AppleScript `do script` only to launch a fixed local attach command in a new window. Verify ownership with window IDs, tab TTYs, and tmux clients. Ignore titles and never simulate input into existing shells. On sidebar restart, match sessions, client TTYs, and tabs again. Reuse a unique match or let the user choose among several windows. Create a window only after confirming there is no client. On a failed query or lost association, stop controlling the window and prompt for reconnection.
@@ -32,3 +39,4 @@ Keep Accessibility access optional. With permission, handle shortcuts only when 
 2. Reopen a managed window and check shell PIDs, working directories, and panes. Verify that unrelated windows stay untouched. Restart the sidebar with Terminal open and confirm it reuses the window without adding clients.
 3. Stop only the test server. Restore three panes and directories from a snapshot without replaying processes. Test missing folders, corrupt files, and missing dependencies. Check that single-pane fallback preserves recovery through automatic sync and restart.
 4. On an authorized desktop, test docking, switching, focus changes, shortcuts, and fallback after permission denial. Identify any untested cases.
+5. Split the window 7 to 3 horizontally, then divide the right column 1 to 2 vertically. Dragging the right divider must preserve the left pane's size. Zoom the lower right pane, save, and restore. Check divider positions and shell PIDs. Stop the test server and restore at the original and a larger size. Check split directions and allow at most one cell of rounding error per level.
