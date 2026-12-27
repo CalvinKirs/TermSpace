@@ -128,7 +128,7 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     private let bg = SidebarLandscape()
     let cats = PixelCats()
     private let brand = SpaceMark()
-    private let name = label("TermSpace",size:17,weight:.semibold,color:.ink(0xf1f2f4))
+    private let name = label("TermSpace",size:16,weight:.semibold,color:.ink(0xf1f2f4))
     private let indicator = NSImageView()
     private var green:Bool { state.phosphorSidebar == true }
     private var maps = [String:PaneMap]()
@@ -211,10 +211,10 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
             body.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo:body.widthAnchor).isActive = true
         }
-        brand.dimensions(30,30)
+        brand.dimensions(29,29)
         let plus = make("+","plus","New Workspace  ⌘N")
         plus.dimensions(29,29)
-        let heading = row([brand,name,NSView(),plus],spacing:7)
+        let heading = row([brand,name,NSView(),plus],spacing:9)
         heading.edgeInsets = .init(top:0,left:3,bottom:0,right:3)
         append(heading)
         search.placeholderString = "Search workspaces"
@@ -284,10 +284,8 @@ final class Sidebar:NSWindowController, NSSearchFieldDelegate {
     private func styleSidebar() {
         bg.green = green
         brand.green = green
-        name.stringValue = green ? "TERMSPACE" : "TermSpace"
-        name.font = green ? .monospacedSystemFont(ofSize:18,weight:.heavy) : .systemFont(ofSize:17,weight:.semibold)
-        tools["+"]?.fill(green ? .phosphor : .ink(0x303134),radius:green ? 5 : 7)
-        tools["+"]?.contentTintColor = green ? .ink(0x001f0b) : .ink(0xf4f4f2)
+        tools["+"]?.fill(.ink(green ? 0x142821 : 0x303134),radius:8)
+        tools["+"]?.contentTintColor = green ? .phosphor : .ink(0xf4f4f2)
         search.font = green ? .monospacedSystemFont(ofSize:11.5,weight:.regular) : .systemFont(ofSize:12)
         search.textColor = .ink(0xefefef)
         searchKey.textColor = green ? .ink(0x7eac99) : .ink(0x95969a)

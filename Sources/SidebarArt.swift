@@ -1,13 +1,5 @@
 import AppKit
 
-extension NSColor {
-    static func ink(_ rgb:Int, _ alpha:CGFloat = 1) -> NSColor {
-        NSColor(srgbRed:CGFloat(rgb>>16)/255,green:CGFloat((rgb>>8)&255)/255,blue:CGFloat(rgb&255)/255,alpha:alpha)
-    }
-    static let amber = NSColor.ink(0xffaa61)
-    static let phosphor = NSColor.ink(0x56ff9f)
-}
-
 private func line(_ a:NSPoint, _ b:NSPoint, _ color:NSColor, _ width:CGFloat = 1) {
     let p = NSBezierPath()
     p.move(to:a)
@@ -15,35 +7,6 @@ private func line(_ a:NSPoint, _ b:NSPoint, _ color:NSColor, _ width:CGFloat = 1
     p.lineWidth = width
     color.setStroke()
     p.stroke()
-}
-
-final class SpaceMark:NSView {
-    var green = false { didSet { needsDisplay = true } }
-    override func draw(_ dirtyRect:NSRect) {
-        let p = NSBezierPath()
-        if !green {
-            p.move(to:.init(x:4,y:22))
-            p.line(to:.init(x:11,y:15))
-            p.line(to:.init(x:4,y:8))
-            p.lineWidth = 2.6
-            p.lineCapStyle = .round
-            p.lineJoinStyle = .round
-            NSColor.ink(0xf2f2ef).setStroke()
-            p.stroke()
-            NSColor.amber.setFill()
-            NSRect(x:15,y:7,width:11,height:3).fill()
-            return
-        }
-        for x:CGFloat in [2,11] {
-            p.move(to:.init(x:x,y:23))
-            p.line(to:.init(x:x+7,y:15))
-            p.line(to:.init(x:x,y:7))
-        }
-        p.lineWidth = 3.7
-        NSColor.phosphor.setStroke()
-        p.stroke()
-        line(.init(x:18,y:7),.init(x:28,y:7),.phosphor,3)
-    }
 }
 
 // A static vector scene. Its height comes from the unused portion of the

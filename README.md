@@ -2,7 +2,7 @@
 
 A native macOS terminal for local workspaces. Split a shell into panes, drag the dividers, and close the window without stopping your work. When you reopen TermSpace, it reconnects to your last session.
 
-![TermSpace 2.4 with the Graphite sidebar and three terminal panes](docs/TermSpace.png)
+![TermSpace 2.4.1 with the Graphite sidebar and three terminal panes](docs/TermSpace.png)
 
 **Pane names** · Right-click any pane and choose **Rename Pane…**, or press **⇧⌘R** to rename the active pane. Click its name beside **×** to edit it again. Save an empty name to remove the label. Hold **Shift** to temporarily hide pane labels and close buttons while reading or selecting text. Pane names are saved with the layout and stay separate from workspace names.
 
