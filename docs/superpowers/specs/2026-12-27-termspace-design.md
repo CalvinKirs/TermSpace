@@ -13,7 +13,7 @@ Open TermSpace on the Mac to see workspaces on the left and Terminal.app in an a
 
 ## Windows and permissions
 
-SwiftUI draws the sidebar and AppKit manages its window. Ask for macOS Automation access to Terminal when opening the first workspace. Use AppleScript `do script` only to launch a fixed local attach command in a new window. Verify ownership with window IDs, tab TTYs, and tmux clients. Ignore titles and never simulate input into existing shells. If the association is lost, stop controlling the window and prompt for reconnection.
+SwiftUI draws the sidebar and AppKit manages its window. Ask for macOS Automation access to Terminal when opening the first workspace. Use AppleScript `do script` only to launch a fixed local attach command in a new window. Verify ownership with window IDs, tab TTYs, and tmux clients. Ignore titles and never simulate input into existing shells. On sidebar restart, match sessions, client TTYs, and tabs again. Reuse a unique match or let the user choose among several windows. Create a window only after confirming there is no client. On a failed query or lost association, stop controlling the window and prompt for reconnection.
 
 Reserve about 250 points on the left for new windows. Follow normal foreground Terminal windows as they move and resize. Keep the sidebar visible near screen edges, floating independently if necessary. Let other applications come forward. Keep reconnection available when Terminal is minimized or closed. Pause following in native full screen, on unmanaged tabs, or when ownership is uncertain. Offer **Dock Again**.
 
@@ -24,11 +24,11 @@ Keep Accessibility access optional. With permission, handle shortcuts only when 
 - Use a dedicated local tmux server named `termspace` with its own configuration. Preserve shell startup files, Terminal defaults, and global tmux settings. Check common Homebrew paths and PATH. If tmux is missing, explain how to install it and offer a retry.
 - Map each workspace UUID to a session and manage its current tmux window. Pass arguments as arrays to keep user names and paths out of shell commands. Reattach to live sessions without replaying startup commands. Label failed status queries as unknown.
 - Store workspace details, the last selection, the current layout, and pane directories in a private JSON file under `~/Library/Application Support/TermSpace`. Write changes atomically, sync periodically, and allow manual saves. Exclude terminal output, commands, credentials, and input history. On read failure, preserve the file and offer recovery instructions.
-- After a reboot or tmux shutdown, reopen a workspace from its latest layout and directories with a fresh shell in each pane. Running processes and unsaved edits cannot be restored. Fall back to the home directory with a warning for missing folders. If the layout cannot fit, offer one pane and protect the snapshot. SSH reconnection, cross-machine sync, and internal application state are outside the scope.
+- After a reboot or tmux shutdown, reopen a workspace from its latest layout and directories with a fresh shell in each pane. Running processes and unsaved edits cannot be restored. Fall back to the home directory with a warning for missing folders. If the layout cannot fit, offer one pane and protect the snapshot. Keep this protection across launches. Automatic sync and shutdown must preserve the snapshot until the user explicitly replaces it. SSH reconnection, cross-machine sync, and internal application state are outside the scope.
 
 ## Acceptance tests
 
 1. Use temporary data and an isolated server. Verify that identically named workspaces operate independently and directories with spaces, Unicode characters, and quotes work.
-2. Reopen a managed window and check shell PIDs, working directories, and panes. Verify that unrelated windows stay untouched.
-3. Stop only the test server. Restore three panes and directories from a snapshot without replaying processes. Test missing folders, corrupt files, and missing dependencies.
+2. Reopen a managed window and check shell PIDs, working directories, and panes. Verify that unrelated windows stay untouched. Restart the sidebar with Terminal open and confirm it reuses the window without adding clients.
+3. Stop only the test server. Restore three panes and directories from a snapshot without replaying processes. Test missing folders, corrupt files, and missing dependencies. Check that single-pane fallback preserves recovery through automatic sync and restart.
 4. On an authorized desktop, test docking, switching, focus changes, shortcuts, and fallback after permission denial. Identify any untested cases.
